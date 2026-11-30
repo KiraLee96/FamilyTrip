@@ -15,11 +15,12 @@ import { Input, Text, Textarea, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
+import { ensureFamily } from '../api/family';
 import type { Wish } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
-import { SectionTitle } from '../components/shared';
+import { NoFamilyHint, SectionTitle } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
 
 export function WishPoolPage() {
@@ -77,14 +78,24 @@ export function WishPoolPage() {
       setWishErr('先写一句心愿吧，比如「带孩子赶海捡贝壳」');
       return;
     }
-    const target = familyId ?? families.data?.[0]?.id;
-    if (target === undefined) {
-      setWishErr('还没有家庭，先去「我的」页创建或加入一个');
-      return;
-    }
     setWishBusy(true);
     setWishErr('');
     try {
+      // 家庭可选（2026-11-30）：没有家庭时先自动建一个「我的家庭」，
+      // 用户不必先去「我的」页建完家再回来，直接提心愿即可。
+      let target: string;
+      const known = familyId ?? families.data?.[0]?.id;
+      if (known !== undefined) {
+        target = known;
+      } else {
+        try {
+          target = (await ensureFamily(api)).id;
+          families.reload();
+        } catch (e) {
+          setWishErr(e instanceof Error ? e.message : '暂时无法创建家庭，请稍后重试');
+          return;
+        }
+      }
       await api.createWish({
         familyId: target,
         title: name,
@@ -111,6 +122,7 @@ export function WishPoolPage() {
 
   return (
     <PageLayout title="心愿池" sub="全家投票，票高的先安排">
+      {(families.data ?? []).length === 0 ? <NoFamilyHint /> : null}
       <View className="card row-between">
         <View>
           <Text style={{ fontSize: 13.5, fontWeight: 600 }}>

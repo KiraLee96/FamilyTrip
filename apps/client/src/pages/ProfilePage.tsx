@@ -111,7 +111,7 @@ export function ProfilePage() {
       ) : (
         <>
           {(q.data ?? []).length === 0 ? (
-            <Empty text="还没有家庭，下面新建一个或凭邀请码加入" />
+            <Empty text="还没有家庭，下面可新建或凭邀请码加入；先不建也能直接使用" />
           ) : (
             (q.data ?? []).map((f) => (
               <FamilyCard

@@ -25,12 +25,14 @@ import { Button, Input, Picker, Text, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
+import { ensureFamily } from '../api/family';
 import type { Destination, FamilyDetail, TripInvite } from '../api/types';
 import { DateRangeSheet } from '../components/Calendar';
 import { Icon } from '../components/Icon';
 import { ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { RegionSheet } from '../components/RegionPicker';
+import { NoFamilyHint } from '../components/shared';
 import { navigate } from '../nav';
 import { useAsync, type AsyncState } from '../hooks/useAsync';
 import { useSession } from '../hooks/useSession';
@@ -138,15 +140,24 @@ export function TripCreatePage() {
       setFormError('结束日期不能早于出发日期');
       return;
     }
-    if (familyId === '') {
-      setFormError('还没有家庭，请先到「我的」页创建或加入一个');
-      return;
-    }
     setFormError('');
     setSubmitting(true);
     try {
+      // 家庭可选（2026-11-30）：没有家庭时先自动建一个「我的家庭」，
+      // 用户不必先去「我的」页建完家再回来，直接创建行程即可。
+      let targetFamilyId = familyId;
+      if (targetFamilyId === '') {
+        try {
+          const family = await ensureFamily(api);
+          targetFamilyId = family.id;
+          familiesQ.reload();
+        } catch (e) {
+          setFormError(e instanceof Error ? e.message : '暂时无法创建家庭，请稍后重试');
+          return;
+        }
+      }
       const trip = await api.createTrip({
-        familyId,
+        familyId: targetFamilyId,
         title: name,
         ...(startDate ? { startDate } : {}),
         ...(endDate ? { endDate } : {}),
@@ -181,7 +192,7 @@ export function TripCreatePage() {
           defaultChecklistFor(startDate || null, endDate || null).map((seed) =>
             api.createChecklistItem({
               tripId: trip.id,
-              familyId,
+              familyId: targetFamilyId,
               name: seed.title,
               scope: seed.scope,
             }),
@@ -221,6 +232,7 @@ export function TripCreatePage() {
 
   return (
     <PageLayout title="新建行程" sub="起个草，慢慢安排">
+      {families.length === 0 ? <NoFamilyHint /> : null}
       <View className="card">
         <View className="field">
           <Text className="field__label">行程名称</Text>
@@ -317,7 +329,11 @@ export function TripCreatePage() {
         ) : familyQ.error ? (
           <ErrorBox message={familyQ.error} onRetry={familyQ.reload} />
         ) : members.length === 0 ? (
-          <Text className="muted">这个家庭还没有成员，创建后可在「我的」页邀请家人</Text>
+          <Text className="muted">
+            {familyId === ''
+              ? '创建行程时会先建一个「我的家庭」，之后可在「我的」页邀请家人'
+              : '这个家庭还没有成员，创建后可在「我的」页邀请家人'}
+          </Text>
         ) : (
           members.map((m) => {
             const isMe = m.userId === me?.id;

@@ -22,6 +22,7 @@ import { Input, Text, Textarea, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
+import { ensureFamily } from '../api/family';
 import type { ChecklistTemplate, ChecklistTemplateItem, Trip } from '../api/types';
 import { Icon } from './Icon';
 import { Empty, ErrorBox, Loading } from './Loading';
@@ -556,8 +557,20 @@ function CreateTemplateForm({ familyId, onCreated }: { familyId: string; onCreat
     setErr('');
     try {
       const items = parsePastedItems(pasteText);
+      // 家庭可选（2026-11-30）：还没家庭又选了「家庭共享」时，先自动建一个
+      // 「我的家庭」。否则 SHARED 会以 familyId=null 落库，被后端当成
+      // 「孤儿共享模板」对所有用户可见（见 checklist.service listTemplates）。
+      let targetFamilyId = familyId;
+      if (scope === 'SHARED' && targetFamilyId === '') {
+        try {
+          targetFamilyId = (await ensureFamily(api)).id;
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : '暂时无法创建家庭，请稍后重试');
+          return;
+        }
+      }
       await api.createChecklistTemplate({
-        ...(familyId !== '' ? { familyId } : {}),
+        ...(targetFamilyId !== '' ? { familyId: targetFamilyId } : {}),
         name: trimmed,
         scope,
         items,
@@ -608,6 +621,11 @@ function CreateTemplateForm({ familyId, onCreated }: { familyId: string; onCreat
             仅我自己
           </Text>
         </View>
+        {scope === 'SHARED' && familyId === '' ? (
+          <Text className="muted" style={{ display: 'block', marginTop: 6 }}>
+            你还没有家庭；保存时会先自动建一个「我的家庭」，之后可在「我的」页邀请家人。
+          </Text>
+        ) : null}
       </View>
 
       <View className="field">
