@@ -53,6 +53,14 @@ import {
 } from '../utils/constants';
 import { previewPhotos } from '../utils/preview';
 import { pickAndUploadPhotos } from '../utils/upload';
+import {
+  MAX_BATCH_SLOTS,
+  cleanItineraryBlocks,
+  draftTimeText,
+  draftToCreateInput,
+  nextSlotDefaults,
+  type ItineraryDraft,
+} from '../utils/itineraryBatch';
 
 type Tab = 'itinerary' | 'checklist' | 'expense' | 'photo' | 'memory';
 
@@ -913,7 +921,11 @@ function ItineraryTab({
             setMode('idle');
             q.reload();
           }}
-          onCancel={() => setMode('idle')}
+          onCancel={() => {
+            setMode('idle');
+            // 批量保存是逐条提交的：中途失败/取消时已经有条目落库，重拉一次避免列表看着像没保存
+            q.reload();
+          }}
         />
       ) : (
         <View className="add-bar" onClick={() => setMode('add')}>
@@ -1074,45 +1086,106 @@ function ItineraryForm({
     });
   };
 
-  /** 提交前的清洗：丢空块、裁首尾空白（服务端仍会独立校验，不信任客户端） */
-  const cleanBlocks = useCallback((): ItineraryBlock[] => {
-    const out: ItineraryBlock[] = [];
-    for (const b of blocks) {
-      if (b.type === 'image') {
-        if (b.assetId === undefined) continue;
-        const caption = (b.caption ?? '').trim();
-        out.push({
-          type: 'image',
-          assetId: b.assetId,
-          ...(caption !== '' ? { caption } : {}),
-        });
-      } else if (b.type === 'link') {
-        const text = b.text.trim();
-        const url = b.url.trim();
-        if (text === '' || url === '') continue;
-        out.push({ type: 'link', text, url });
-      } else {
-        const text = b.text.trim();
-        if (text === '') continue;
-        out.push({ type: b.type, text });
-      }
-    }
-    return out;
-  }, [blocks]);
+  /**
+   * 本次待保存的草稿（「一次录入多条」的核心状态）。
+   * 只在新增态使用；编辑态没有它，逻辑仍是单条 CAS 更新。
+   */
+  const [pending, setPending] = useState<ItineraryDraft[]>([]);
 
-  const submit = useCallback(async () => {
+  /** 把当前表单字段收成一份草稿（正文块原样保留，真正提交时再清洗） */
+  const makeDraft = useCallback(
+    (): ItineraryDraft => ({
+      title: title.trim(),
+      date,
+      time,
+      endTime,
+      location,
+      note,
+      transport,
+      lat,
+      lng,
+      blocks,
+    }),
+    [title, date, time, endTime, location, note, transport, lat, lng, blocks],
+  );
+
+  /** 保存失败时把某条草稿放回表单，用户改完可以继续重试，不丢已填内容 */
+  const applyDraft = useCallback((d: ItineraryDraft) => {
+    setTitle(d.title);
+    setDate(d.date);
+    setTime(d.time);
+    setEndTime(d.endTime);
+    setLocation(d.location);
+    setNote(d.note);
+    setTransport(d.transport);
+    setLat(d.lat);
+    setLng(d.lng);
+    setBlocks(d.blocks);
+  }, []);
+
+  /**
+   * 把当前这条加入「本次一起保存」，表单清空并顺势带出下一条的默认日期/开始时间。
+   * 不立刻请求接口 —— 最后只点一次保存，才是反馈要的「一次保存」。
+   */
+  const stageCurrent = useCallback(() => {
     if (title.trim() === '') {
-      setErr('安排标题不能为空');
+      setErr('先填标题，再加入本次保存');
       return;
     }
-    const startAt = `${date}T${time}`;
-    // endAt 与服务端 endAt 对齐（纯加法字段）；空串 = 清除结束时间
-    const endAt = endTime === '' ? '' : `${date}T${endTime}`;
-    const finalBlocks = cleanBlocks();
-    setBusy(true);
+    if (pending.length >= MAX_BATCH_SLOTS) {
+      void Taro.showToast({ title: `一次最多保存 ${MAX_BATCH_SLOTS} 条安排`, icon: 'none' });
+      return;
+    }
+    const draft = makeDraft();
+    setPending((prev) => [...prev, draft]);
+    const next = nextSlotDefaults(draft);
+    setTitle('');
+    setDate(next.date);
+    setTime(next.time);
+    setEndTime('');
+    setLocation('');
+    setNote('');
+    setTransport('');
+    setLat(undefined);
+    setLng(undefined);
+    setBlocks([]);
     setErr('');
-    try {
-      if (item) {
+  }, [title, pending.length, makeDraft]);
+
+  /** 待保存条数：暂存列表 + 当前表单（填了标题才算一条） */
+  const unsavedCount = pending.length + (title.trim() !== '' ? 1 : 0);
+
+  /** 放弃本次添加（有未保存内容时先确认，避免暂存的草稿悄悄丢掉） */
+  const cancel = useCallback(() => {
+    if (item !== undefined || unsavedCount === 0) {
+      onCancel();
+      return;
+    }
+    void Taro.showModal({
+      title: '放弃这次添加？',
+      content: `还有 ${unsavedCount} 条安排没保存。`,
+      confirmText: '放弃',
+      confirmColor: '#e5484d',
+    }).then((res) => {
+      if (res.confirm) onCancel();
+    });
+  }, [item, unsavedCount, onCancel]);
+
+  const submit = useCallback(async () => {
+    const finalBlocks = cleanItineraryBlocks(blocks);
+
+    // 编辑态：保持原有单条 CAS 更新
+    if (item) {
+      if (title.trim() === '') {
+        setErr('安排标题不能为空');
+        return;
+      }
+      const startAt = `${date}T${time}`;
+      // endAt 与服务端 endAt 对齐（纯加法字段）；空串 = 清除结束时间
+      const endAt = endTime === '' ? '' : `${date}T${endTime}`;
+      setBusy(true);
+      setErr('');
+      try {
         await api.updateItineraryItem(item.id, {
           version: item.version,
           title: title.trim(),
@@ -1126,24 +1199,46 @@ function ItineraryForm({
           lng: lng ?? null,
           transport: transport === '' ? null : transport,
         });
-      } else {
-        await api.createItineraryItem({
-          tripId,
-          familyId,
-          title: title.trim(),
-          startAt,
-          ...(endAt !== '' ? { endAt } : {}),
-          ...(location.trim() !== '' ? { location: location.trim() } : {}),
-          ...(note.trim() !== '' ? { note: note.trim() } : {}),
-          ...(finalBlocks.length > 0 ? { blocks: finalBlocks } : {}),
-          ...(lat !== undefined ? { lat } : {}),
-          ...(lng !== undefined ? { lng } : {}),
-          ...(transport !== '' ? { transport } : {}),
-        });
+        onDone();
+      } catch (e: unknown) {
+        setErr(e instanceof Error ? e.message : '保存失败');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    // 新增态：暂存草稿 + 当前表单（当前表单填了标题才算一条）
+    const drafts = [...pending, ...(title.trim() !== '' ? [makeDraft()] : [])];
+    if (drafts.length === 0) {
+      setErr('安排标题不能为空');
+      return;
+    }
+    if (drafts.length > MAX_BATCH_SLOTS) {
+      setErr(`一次最多保存 ${MAX_BATCH_SLOTS} 条安排`);
+      return;
+    }
+
+    setBusy(true);
+    setErr('');
+    let saved = 0;
+    try {
+      for (const draft of drafts) {
+        await api.createItineraryItem(draftToCreateInput(draft, tripId, familyId));
+        saved += 1;
       }
       onDone();
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : '保存失败');
+      const msg = e instanceof Error ? e.message : '保存失败';
+      // 已成功的条目不重复提交；失败的那条放回表单，其余留在待保存列表里
+      const failed = drafts[saved];
+      if (failed !== undefined) applyDraft(failed);
+      setPending(drafts.slice(saved + 1));
+      setErr(
+        saved > 0
+          ? `已保存 ${saved} 条，第 ${saved + 1} 条失败：${msg}。剩下的安排还在，改好后再点保存。`
+          : `保存失败：${msg}`,
+      );
     } finally {
       setBusy(false);
     }
@@ -1157,10 +1252,13 @@ function ItineraryForm({
     transport,
     lat,
     lng,
+    blocks,
     item,
     tripId,
     familyId,
-    cleanBlocks,
+    pending,
+    makeDraft,
+    applyDraft,
     onDone,
   ]);
 
@@ -1168,7 +1266,7 @@ function ItineraryForm({
     <View className="card">
       <View className="card__head">
         <Text className="card__title">{item ? '编辑安排' : '添加安排'}</Text>
-        <Text className="card__more" onClick={onCancel}>
+        <Text className="card__more" onClick={cancel}>
           取消
         </Text>
       </View>
@@ -1380,12 +1478,48 @@ function ItineraryForm({
         </View>
       </View>
 
+      {pending.length > 0 && (
+        <View className="batch">
+          <Text className="batch__title">本次一起保存（{pending.length} 条）</Text>
+          {pending.map((d, idx) => (
+            <View className="batch__row" key={`${idx}-${d.date}-${d.time}-${d.title}`}>
+              <View className="batch__body">
+                <Text className="batch__time">{draftTimeText(d)}</Text>
+                <Text className="batch__name">{d.title}</Text>
+              </View>
+              <View
+                className="icon-btn icon-btn--danger"
+                onClick={() => setPending((prev) => prev.filter((_, i) => i !== idx))}
+              >
+                <Icon name="close" size={13} />
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {!item && (
+        <View
+          className={busy ? 'add-bar batch__disabled' : 'add-bar'}
+          onClick={busy ? undefined : stageCurrent}
+        >
+          <Icon name="plus" size={16} />
+          <Text className="add-bar__text">加入本次保存，再加一条</Text>
+        </View>
+      )}
+
       {err ? <Text className="form-error">{err}</Text> : null}
       <View
         className={`btn btn--block ${busy ? 'btn--busy' : ''}`}
         onClick={busy ? undefined : () => void submit()}
       >
-        {busy ? '保存中…' : item ? '保存修改' : '添加'}
+        {busy
+          ? '保存中…'
+          : item
+            ? '保存修改'
+            : pending.length > 0
+              ? `一次保存 ${unsavedCount} 条安排`
+              : '添加'}
       </View>
     </View>
   );

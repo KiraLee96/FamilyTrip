@@ -1758,6 +1758,59 @@ p {
   color: var(--primary);
 }
 
+/* ---------- 添加安排：本次一起保存的草稿列表 ---------- */
+
+.batch {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--line-strong);
+  background: var(--primary-soft);
+}
+
+.batch__title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary-ink);
+}
+
+.batch__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.batch__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.batch__time {
+  display: block;
+  font-size: 11px;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch__name {
+  display: block;
+  margin-top: 1px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch__disabled {
+  opacity: 0.55;
+}
+
 /* 清单行内「添加物品」输入条 */
 .add-row {
   display: flex;
