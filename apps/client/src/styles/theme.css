@@ -3713,6 +3713,26 @@ p {
   color: var(--primary);
 }
 
+/* 条目「改类型」：自动分类认错时手动修正，文字小、不抢删除按钮 */
+.cl-item__cat-edit {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--primary);
+}
+
+.cl-item__cat-picker {
+  padding: 2px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cl-item__cat-label {
+  align-self: center;
+  margin-right: 2px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 .cl-paste {
   margin: 8px 0 2px;
 }
