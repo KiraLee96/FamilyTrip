@@ -16,6 +16,7 @@ import type {
   BatchExpenseResult,
   ChecklistItem,
   ChecklistTemplate,
+  ChecklistTemplateItem,
   TemplateSyncResult,
   Expense,
   ExpenseSummary,
@@ -462,6 +463,19 @@ const TEMPLATES: ChecklistTemplate[] = [
     ],
   },
 ];
+
+/**
+ * 模板条目落库 —— 保留类型（与后端 items_json 的口径一致）。
+ * 此前 Mock 只存 name/quantity，导致自动分类 / 手动改类型在离线演示里
+ * 永远显示「未分类」，与真实后端行为不一致。
+ */
+function normalizeTemplateItems(items: ChecklistTemplateItem[]): ChecklistTemplateItem[] {
+  return items.map((it) => ({
+    name: it.name,
+    quantity: Math.max(1, it.quantity ?? 1),
+    ...(it.category !== undefined && it.category !== '' ? { category: it.category } : {}),
+  }));
+}
 
 /** 个人物品库种子（PRIVATE 域；分类整理 + 必带物品用 category/note 承载） */
 const ITEMS: Item[] = [
@@ -1366,10 +1380,7 @@ export function createMockClient(): ApiClient {
         // PERSONAL 必须落 ownerId（后端 refine 要求，缺省补当前用户）
         ownerId: input.scope === 'PERSONAL' ? (input.ownerId ?? ME.id) : null,
         name: input.name,
-        items: input.items.map((it) => ({
-          name: it.name,
-          quantity: Math.max(1, it.quantity ?? 1),
-        })),
+        items: normalizeTemplateItems(input.items),
         version: 0,
         updatedAt: new Date().toISOString(),
       };
@@ -1397,10 +1408,7 @@ export function createMockClient(): ApiClient {
        */
       let synced: TemplateSyncResult | undefined;
       if (input.items !== undefined) {
-        const next = input.items.map((it) => ({
-          name: it.name,
-          quantity: Math.max(1, it.quantity ?? 1),
-        }));
+        const next = normalizeTemplateItems(input.items);
         const result: TemplateSyncResult = {
           trips: 0,
           created: 0,

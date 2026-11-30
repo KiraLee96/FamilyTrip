@@ -30,6 +30,7 @@ import { SectionTitle } from './shared';
 import { useAsync } from '../hooks/useAsync';
 import { parsePastedItems } from '../utils/checklistPaste';
 import { ITEM_CATEGORIES, templateWriteUnavailableHint } from '../utils/constants';
+import { autoCategorizeItems, guessItemCategory } from '../utils/itemCategory';
 
 type Scope = 'SHARED' | 'PERSONAL';
 
@@ -178,8 +179,14 @@ function TemplateCard({
   const [err, setErr] = useState('');
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(template.name);
-  /** 新条目的类型（2026-10-27：条目按类型归类，新增/粘贴都落在这个类型下） */
+  /**
+   * 新条目的类型（2026-10-27：条目按类型归类）。
+   * 2026-11-30 起粘贴/新增会先按名称自动归类，这里选中的类型只作为
+   * 「批量导入时认不出的物品」的兜底；单条添加仍以选中类型为准。
+   */
   const [category, setCategory] = useState('');
+  /** 正在手动改类型的条目下标（null = 没展开）；用于修正自动分类认错的条目 */
+  const [catEditIdx, setCatEditIdx] = useState<number | null>(null);
 
   const items = template.items;
 
@@ -237,8 +244,9 @@ function TemplateCard({
     // 允许「名称 x2」这种带数量的写法（与粘贴同一套解析规则）
     const parsed = parsePastedItems(text);
     if (parsed.length === 0) return;
-    // 选中类型才落类型；没选 = 未分类（不猜，避免分类错乱比不分类更难查）
-    const withCat = parsed.map((p) => withCategory(p, category));
+    // 单条添加以用户选中的类型为准；没选才按名称自动归类（猜不到 = 未分类）
+    const withCat =
+      category === '' ? autoCategorizeItems(parsed) : parsed.map((p) => withCategory(p, category));
     const ok = await patch({ items: [...items, ...withCat] });
     if (ok) setDraft('');
   }, [draft, items, patch, category]);
@@ -249,21 +257,41 @@ function TemplateCard({
       setErr('没识别到物品，一行写一个名字即可');
       return;
     }
-    // 一整段粘贴默认归到当前选中的类型下，避免贴完再逐条补类型
-    const withCat = parsed.map((p) => withCategory(p, category));
+    // 批量导入：逐条按名称自动归类；认不出的归到当前选中的类型，没选就未分类。
+    // 这样贴一整段混合清单（身份证 / 充电宝 / 袜子）不会全挤进同一个类型。
+    const withCat = autoCategorizeItems(parsed, category);
+    const autoCount = parsed.filter((p) => guessItemCategory(p.name) !== '').length;
+    const fallbackCount = parsed.length - autoCount;
     const ok = await patch({ items: [...items, ...withCat] });
     if (ok) {
       setPasteText('');
       setPasting(false);
-      void Taro.showToast({
-        title:
-          category === ''
-            ? `已加入 ${parsed.length} 项（未分类）`
-            : `已加入 ${category} ${parsed.length} 项`,
-        icon: 'none',
-      });
+      const title =
+        fallbackCount === 0
+          ? `已加入 ${parsed.length} 项，已自动分类`
+          : category === ''
+            ? `已加入 ${parsed.length} 项，${fallbackCount} 项未分类`
+            : `已加入 ${parsed.length} 项，${fallbackCount} 项归到「${category}」`;
+      void Taro.showToast({ title, icon: 'none' });
     }
   }, [pasteText, items, patch, category]);
+
+  /** 手动改单条类型（自动分类认错时的兜底） */
+  const setItemCategory = useCallback(
+    async (idx: number, next: string) => {
+      const cur = items[idx];
+      if (cur === undefined) return;
+      if ((cur.category ?? '') === next) {
+        setCatEditIdx(null);
+        return;
+      }
+      const moved: ChecklistTemplateItem = { name: cur.name, quantity: cur.quantity };
+      if (next !== '') moved.category = next;
+      const ok = await patch({ items: items.map((it, i) => (i === idx ? moved : it)) });
+      if (ok) setCatEditIdx(null);
+    },
+    [items, patch],
+  );
 
   const removeItem = useCallback(
     async (idx: number) => {
@@ -327,23 +355,71 @@ function TemplateCard({
                   <Text className="cl-group__count">{list.length}</Text>
                 </Text>
                 {list.map((it) => (
-                  <View className="cl-item" key={`${cat}-${it.name}-${it.idx}`}>
-                    <Text className="cl-item__name">{it.name}</Text>
-                    {it.quantity > 1 ? <Text className="cl-item__qty">×{it.quantity}</Text> : null}
-                    <View
-                      className="icon-btn icon-btn--danger"
-                      onClick={busy ? undefined : () => void removeItem(it.idx)}
-                    >
-                      <Icon name="close" size={13} />
+                  <View key={`${cat}-${it.name}-${it.idx}`}>
+                    <View className="cl-item">
+                      <Text className="cl-item__name">{it.name}</Text>
+                      {it.quantity > 1 ? (
+                        <Text className="cl-item__qty">×{it.quantity}</Text>
+                      ) : null}
+                      <Text
+                        className="cl-item__cat-edit"
+                        onClick={
+                          busy
+                            ? undefined
+                            : () => setCatEditIdx(catEditIdx === it.idx ? null : it.idx)
+                        }
+                      >
+                        改类型
+                      </Text>
+                      <View
+                        className="icon-btn icon-btn--danger"
+                        onClick={busy ? undefined : () => void removeItem(it.idx)}
+                      >
+                        <Icon name="close" size={13} />
+                      </View>
                     </View>
+                    {/*
+                      自动分类认错时的手动修正（验收要求「无法识别的物品可手动调整」）。
+                      点「改类型」展开一行胶囊，选中即保存；「未分类」用于撤回自动归类。
+                    */}
+                    {catEditIdx === it.idx ? (
+                      <View className="filter-bar filter-bar--compact cl-item__cat-picker">
+                        <Text className="cl-item__cat-label">改到</Text>
+                        <Text
+                          className={`chip chip--tiny ${
+                            it.category === undefined || it.category === ''
+                              ? 'chip--on'
+                              : 'chip--plain'
+                          }`}
+                          onClick={busy ? undefined : () => void setItemCategory(it.idx, '')}
+                        >
+                          未分类
+                        </Text>
+                        {ITEM_CATEGORIES.map((c) => (
+                          <Text
+                            key={c}
+                            className={`chip chip--tiny ${
+                              it.category === c ? 'chip--on' : 'chip--plain'
+                            }`}
+                            onClick={busy ? undefined : () => void setItemCategory(it.idx, c)}
+                          >
+                            {c}
+                          </Text>
+                        ))}
+                      </View>
+                    ) : null}
                   </View>
                 ))}
               </View>
             ))
           )}
 
-          {/* 新条目的类型：粘一段清单时也按这个类型落，避免一条条补 */}
-          <View className="filter-bar filter-bar--compact" style={{ marginBottom: 6 }}>
+          {/*
+            新条目类型（2026-10-27 反馈④第二次）。
+            2026-11-30 自动分类上线后：单条添加按选中的类型落；批量粘贴逐条自动
+            归类，只有认不出的才归到选中的类型（没选 = 未分类）。
+          */}
+          <View className="filter-bar filter-bar--compact" style={{ marginBottom: 4 }}>
             {ITEM_CATEGORIES.map((c) => (
               <Text
                 key={c}
@@ -354,6 +430,9 @@ function TemplateCard({
               </Text>
             ))}
           </View>
+          <Text className="muted" style={{ display: 'block', fontSize: 11, marginBottom: 8 }}>
+            粘贴会自动按物品名归类；认不出的归到上面选中的类型，没选就放「未分类」。点「改类型」可调整。
+          </Text>
 
           <View className="add-row">
             <Input
@@ -363,7 +442,7 @@ function TemplateCard({
               onInput={(e) => setDraft(e.detail.value)}
               placeholder={
                 category === ''
-                  ? '加一项，如：防晒霜 x1（先选类型）'
+                  ? '加一项，如：防晒霜 x1（自动归类）'
                   : `加到「${category}」，如：防晒霜 x1`
               }
             />
@@ -386,7 +465,7 @@ function TemplateCard({
                 value={pasteText}
                 maxlength={4000}
                 onInput={(e) => setPasteText(e.detail.value)}
-                placeholder={'一行一项，支持数量：\n身份证\n袜子 x3\n充电宝*2'}
+                placeholder={'一行一项，自动按类型归类：\n身份证\n袜子 x3\n充电宝*2'}
               />
               <View className="btn-row">
                 <View
@@ -556,7 +635,8 @@ function CreateTemplateForm({ familyId, onCreated }: { familyId: string; onCreat
     setBusy(true);
     setErr('');
     try {
-      const items = parsePastedItems(pasteText);
+      // 新建时整段写入也走自动分类：认不出的保持未分类，建好后可在卡片里改
+      const items = autoCategorizeItems(parsePastedItems(pasteText));
       // 家庭可选（2026-11-30）：还没家庭又选了「家庭共享」时，先自动建一个
       // 「我的家庭」。否则 SHARED 会以 familyId=null 落库，被后端当成
       // 「孤儿共享模板」对所有用户可见（见 checklist.service listTemplates）。
@@ -640,7 +720,7 @@ function CreateTemplateForm({ familyId, onCreated }: { familyId: string; onCreat
       </View>
 
       <View className="field">
-        <Text className="field__label">物品（可粘贴，一行一项）</Text>
+        <Text className="field__label">物品（可粘贴，一行一项，自动分类）</Text>
         <Textarea
           className="cl-paste__area"
           value={pasteText}
