@@ -1,0 +1,57 @@
+{
+  "prefix": "after",
+  "dist": "/tmp/ftqa/dist-family-after",
+  "scenarios": {
+    "trip": {
+      "emptyText": "新建行程 起个草，慢慢安排 还没有家庭，也可以直接开始 第一次创建行程或提心愿时会自动建一个「我的家庭」，之后可在「我的」页改名、邀请家人。也可以现在去创建或加入家庭。 去创建或加入家庭 行程名称 出行日期 点选出发与返程日期 › 目的地地区 ＋ 选择地区 创建行程创建后会带上往返票 / 住宿 / 证件等默认清单，可再补充日程与花销 同行成员 1 人 创建行程时会先建一个「我的家庭」，之后可在「我的」页邀请家人默认带上全家；点按可取消。家庭外的朋友结伴，创建后生成邀请码发给对方即可加入",
+      "submitText": "行程已创建 周末去海边 ✓ 「周末去海边」安排上了 1 位家庭成员已加入 邀请外部成员 结伴出行 行程邀请码 TRIP1234 📋 复制 📤 分享 把邀请码或分享链接发给家庭外的朋友，对方点开即可加入这次出行；出行结束后权限自动失效 重置邀请码 进入行程之后也可以随时在行程详情页重新找到邀请码",
+      "calls": [
+        "GET /families",
+        "GET /families",
+        "POST /families",
+        "POST /trips",
+        "GET /families",
+        "POST /checklists/items",
+        "POST /checklists/items",
+        "POST /checklists/items",
+        "POST /checklists/items",
+        "GET /families/10",
+        "GET /trips/101/invite",
+        "GET /families/10"
+      ],
+      "families": ["我的家庭"],
+      "trips": [
+        {
+          "title": "周末去海边",
+          "familyId": "10"
+        }
+      ]
+    },
+    "wish": {
+      "emptyText": "心愿池 全家投票，票高的先安排 还没有家庭，也可以直接开始 第一次创建行程或提心愿时会自动建一个「我的家庭」，之后可在「我的」页改名、邀请家人。也可以现在去创建或加入家庭。 去创建或加入家庭 我的家庭共 0 条心愿 · 待定 0 条 ＋ 提心愿 ❤️ 待投票（按热度） ✨ 还没有待投票的心愿 票数最高的一条，可以直接转成行程草稿",
+      "submitText": "心愿池 全家投票，票高的先安排 我的家庭共 1 条心愿 · 待定 1 条 ＋ 提心愿 ❤️ 待投票（按热度） 带孩子赶海捡贝壳 ❤️ 0 投票 票数最高的一条，可以直接转成行程草稿",
+      "calls": [
+        "GET /families",
+        "GET /wishes",
+        "GET /families",
+        "POST /families",
+        "POST /wishes",
+        "GET /families",
+        "GET /wishes",
+        "GET /families/10"
+      ],
+      "families": ["我的家庭"],
+      "wishes": [
+        {
+          "title": "带孩子赶海捡贝壳",
+          "familyId": "10"
+        }
+      ]
+    },
+    "profile": {
+      "text": "我的 账号与家庭成员 👤 📷 小珂 ✏️ Asia/Shanghai 🔗 点击头像可更换；小程序端可选用微信头像 📦 管理 ❤️ 心愿池 想去的地方 › ✨ 回忆墙 出行档案 › 👨‍👩‍👧 我的家庭 ✨ 还没有家庭，下面可新建或凭邀请码加入；先不建也能直接使用 ＋ 新建家庭 🔗 凭邀请码加入家庭",
+      "calls": ["GET /families", "GET /families"]
+    }
+  },
+  "consoleErrors": []
+}

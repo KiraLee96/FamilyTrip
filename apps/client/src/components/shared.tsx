@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Text, View } from '@tarojs/components';
 
 import { Icon, type IconName } from './Icon';
+import { navigate } from '../nav';
 import type { TripStatus, Wish } from '../api/types';
 
 export const STATUS_TEXT: Record<TripStatus, string> = {
@@ -75,6 +76,28 @@ export function SectionTitle({ icon, children }: { icon: IconName; children: Rea
         <Icon name={icon} size={16} />
       </Text>
       {children}
+    </View>
+  );
+}
+
+/**
+ * 「还没有家庭」提示卡（2026-11-30：新建家庭改为可选）。
+ * ============================================================================
+ * 不是错误态：页面照常可用，只是说明家庭会在第一次写操作时自动建好。
+ * 创建 / 加入家庭的入口仍保留，用户想主动建也能随时去「我的」页。
+ */
+export function NoFamilyHint() {
+  return (
+    <View className="card">
+      <Text className="card__title" style={{ display: 'block' }}>
+        还没有家庭，也可以直接开始
+      </Text>
+      <Text className="muted" style={{ display: 'block', marginTop: 6 }}>
+        第一次创建行程或提心愿时会自动建一个「我的家庭」，之后可在「我的」页改名、邀请家人。也可以现在去创建或加入家庭。
+      </Text>
+      <View className="add-bar" style={{ marginTop: 10 }} onClick={() => navigate('/profile')}>
+        <Text className="add-bar__text">去创建或加入家庭</Text>
+      </View>
     </View>
   );
 }
