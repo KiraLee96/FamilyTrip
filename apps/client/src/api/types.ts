@@ -301,6 +301,28 @@ export interface ItineraryItem {
   transport?: TransportMode;
 }
 
+/**
+ * 新增安排入参（POST /itineraries）。
+ * 单条新增与「一次录入多条」共用同一份契约，批量只是把多条依次提交。
+ */
+export interface ItineraryCreateInput {
+  tripId: string;
+  familyId: string;
+  title: string;
+  /** 本地时间 YYYY-MM-DDTHH:mm */
+  startAt: string;
+  endAt?: string;
+  location?: string;
+  note?: string;
+  sort?: number;
+  /** 地图标记坐标（chooseLocation 带回；不传则该安排不参与地图标记） */
+  lat?: number;
+  lng?: number;
+  transport?: TransportMode;
+  /** 富文本/图片正文块（有序；纯加法，老后端忽略未知键） */
+  blocks?: ItineraryBlock[];
+}
+
 /** 清单条目 */
 export interface ChecklistItem {
   id: string;

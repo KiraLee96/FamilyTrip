@@ -31,6 +31,7 @@ import type {
   FamilyMember,
   FxRate,
   ItineraryBlock,
+  ItineraryCreateInput,
   ItineraryItem,
   Item,
   JoinFamilyResult,
@@ -250,23 +251,7 @@ export interface ApiClient {
   /** GET /itineraries */
   listItineraries(tripId: string): Promise<ItineraryItem[]>;
   /** POST /itineraries（新增安排；startAt 为本地时间 YYYY-MM-DDTHH:mm） */
-  createItineraryItem(input: {
-    tripId: string;
-    familyId: string;
-    title: string;
-    /** 本地时间 YYYY-MM-DDTHH:mm */
-    startAt: string;
-    endAt?: string;
-    location?: string;
-    note?: string;
-    sort?: number;
-    /** 地图标记坐标（chooseLocation 带回；不传则该安排不参与地图标记） */
-    lat?: number;
-    lng?: number;
-    transport?: TransportMode;
-    /** 富文本/图片正文块（有序；纯加法，老后端忽略未知键） */
-    blocks?: ItineraryBlock[];
-  }): Promise<ItineraryItem>;
+  createItineraryItem(input: ItineraryCreateInput): Promise<ItineraryItem>;
   /** PATCH /itineraries/:id（CAS：version 必传） */
   updateItineraryItem(
     id: string,
