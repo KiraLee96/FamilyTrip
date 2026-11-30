@@ -30,6 +30,7 @@ import type {
 } from '../api/types';
 import { DateRangeSheet } from '../components/Calendar';
 import { BillImportSheet } from '../components/BillImportSheet';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon, TRANSPORT_ICON } from '../components/Icon';
 import { ItineraryContent } from '../components/ItineraryContent';
 import { MemoryCard } from '../components/MemoryCard';
@@ -115,7 +116,30 @@ function removeItinerary(id: string, title: string, onDone: () => void): void {
   });
 }
 
+/**
+ * 页面入口 —— 兜住「内容区渲染期异常」导致的整页白屏。
+ * ============================================================================
+ * 2026-11-30 P0：详情页偶发整页白屏、必须退出重进。
+ *   · 请求失败本来就由 useAsync 的 ErrorBox 兜住；
+ *   · 但「数据拿到了、渲染时抛错」会直接卸载整棵页面树 → 白屏且无出口。
+ * 这里把内容区包进错误边界：任何未预期异常都变成可见的错误提示 + 重试按钮，
+ * 重试会重新挂载内容区（useAsync 随之重新取数），不需要用户退出重进。
+ */
 export function TripDetailPage() {
+  return (
+    <ErrorBoundary
+      fallback={(retry) => (
+        <PageLayout title="行程详情">
+          <ErrorBox message="行程页面没有加载出来，请重试" onRetry={retry} />
+        </PageLayout>
+      )}
+    >
+      <TripDetailContent />
+    </ErrorBoundary>
+  );
+}
+
+function TripDetailContent() {
   // nav 层生成的 query 参数名是 id（见 src/nav/index.ts 的 toTaroUrl）；
   // tab 支持从 query 定位（如 /trips/101?tab=expense，总览页「查看账本」入口用）；
   // readonly=1 表示从回忆墙进入（2026-10-16 需求②：只读，不能改不能删）
@@ -155,11 +179,14 @@ export function TripDetailPage() {
 
   if (trip.loading) return <Loading />;
   if (trip.error) return <ErrorBox message={trip.error} onRetry={trip.reload} />;
+  // 请求成功但没拿到行程（老后端返回空 data 等）→ 给错误态 + 重试，不在渲染期
+  // 解引用 undefined 把整页打挂（这是「白屏」而不是「错误提示」的典型来源）。
+  if (!trip.data) return <ErrorBox message="行程没有加载出来，请重试" onRetry={trip.reload} />;
   // 🆕 改用 getTripDetail：后端一直回 members，此前客户端只投影 trip，
   //    导致「加入行程后看不到参与人」（反馈 2）。
-  const detail = trip.data!;
+  const detail = trip.data;
   const t = detail.trip;
-  const tripMembers = detail.members;
+  const tripMembers = detail.members ?? [];
 
   /**
    * 只读口径（2026-10-26 二次调整，反馈「已结束不能再新增安排」）。
@@ -347,31 +374,41 @@ export function TripDetailPage() {
         ))}
       </View>
 
-      {tab === 'itinerary' && (
-        <ItineraryTab
-          tripId={tripId}
-          familyId={t.familyId}
-          defaultDate={t.startDate ?? undefined}
-          localImages={localImages}
-          onImageUploaded={rememberImage}
-          readonly={itineraryRo}
-        />
-      )}
-      {tab === 'checklist' && (
-        <ChecklistTab tripId={tripId} familyId={t.familyId} readonly={contentRo} />
-      )}
-      {tab === 'expense' && (
-        <ExpenseTab
-          tripId={tripId}
-          familyId={t.familyId}
-          readonly={contentRo}
-          trip={t}
-          onTripChanged={trip.reload}
-        />
-      )}
-      {/* 照片：任何状态都允许加/删（用户明确要求「已完成的行程只能添加或删除回忆照片」） */}
-      {tab === 'photo' && <PhotoTab tripId={tripId} />}
-      {tab === 'memory' && <MemoryTab tripId={tripId} tripTitle={t.title} readonly={ro} />}
+      {/*
+        tab 内容单独一层错误边界：某一 tab 渲染炸了（旧回忆快照缺字段等）只在这一块
+        显示「错误 + 重试」，页头与切换 tab 仍然可用，不会整页白屏。
+        key={tab}：切 tab 时自动重置上一次的错误态。
+      */}
+      <ErrorBoundary
+        key={tab}
+        fallback={(retry) => <ErrorBox message="这一块内容没有加载出来，请重试" onRetry={retry} />}
+      >
+        {tab === 'itinerary' && (
+          <ItineraryTab
+            tripId={tripId}
+            familyId={t.familyId}
+            defaultDate={t.startDate ?? undefined}
+            localImages={localImages}
+            onImageUploaded={rememberImage}
+            readonly={itineraryRo}
+          />
+        )}
+        {tab === 'checklist' && (
+          <ChecklistTab tripId={tripId} familyId={t.familyId} readonly={contentRo} />
+        )}
+        {tab === 'expense' && (
+          <ExpenseTab
+            tripId={tripId}
+            familyId={t.familyId}
+            readonly={contentRo}
+            trip={t}
+            onTripChanged={trip.reload}
+          />
+        )}
+        {/* 照片：任何状态都允许加/删（用户明确要求「已完成的行程只能添加或删除回忆照片」） */}
+        {tab === 'photo' && <PhotoTab tripId={tripId} />}
+        {tab === 'memory' && <MemoryTab tripId={tripId} tripTitle={t.title} readonly={ro} />}
+      </ErrorBoundary>
 
       {posterOpen && (
         <TripPosterSheet tripId={tripId} tripTitle={t.title} onClose={() => setPosterOpen(false)} />
@@ -2359,7 +2396,9 @@ function PhotoTab({ tripId }: { tripId: string }) {
               ) : (
                 <View className="photo-cell__ph">
                   <Icon name="camera" size={26} />
-                  <Text className="photo-cell__ph-date">{shortDate(p.createdAt.slice(0, 10))}</Text>
+                  <Text className="photo-cell__ph-date">
+                    {p.createdAt ? shortDate(p.createdAt.slice(0, 10)) : '待定'}
+                  </Text>
                 </View>
               )}
               <View className="photo-cell__del" onClick={() => void remove(p.id)}>
@@ -2408,7 +2447,7 @@ function MemoryTab({
   const detail = useAsync(
     useCallback(async (): Promise<MemorySnapshot | null> => {
       if (gen) return gen.snapshot;
-      const hit = (list.data ?? []).find((m) => m.summary.tripTitle === tripTitle);
+      const hit = (list.data ?? []).find((m) => m.summary?.tripTitle === tripTitle);
       if (!hit) return null;
       const d = await api.getMemory(hit.id);
       return d.snapshot;
@@ -2431,6 +2470,9 @@ function MemoryTab({
 
   if (list.loading || detail.loading) return <Loading />;
   if (list.error) return <ErrorBox message={list.error} onRetry={list.reload} />;
+  // 回忆列表拿到了、单篇快照却取失败：不能落成「还没有回忆」（会误导用户以为
+  // 回忆丢了），给错误态 + 重试。
+  if (detail.error) return <ErrorBox message={detail.error} onRetry={detail.reload} />;
 
   const snap = detail.data ?? null;
 

@@ -29,6 +29,13 @@ export function MemoryCard({
   note?: string;
 }) {
   const isTrip = snapshot.type === 'TRIP';
+  /**
+   * 老快照容错：memory_archive 的 snapshot 是不可变 JSON，字段随版本增加过
+   * （memberNames / byCategory 等）。旧快照缺字段时直接 `.length` / `Object.keys`
+   * 会在 render 期抛错 → 整页白屏。这里统一兜成空，缺字段只是信息少一点。
+   */
+  const memberNames = snapshot.trip?.memberNames ?? [];
+  const byCategory = snapshot.expenseSummary?.byCategory ?? {};
 
   return (
     <View className="card">
@@ -47,9 +54,9 @@ export function MemoryCard({
           <Text className="memory__trip-title">{snapshot.trip.title}</Text>
           <Text className="memory__trip-sub">
             {shortDate(snapshot.trip.startDate ?? '')} – {shortDate(snapshot.trip.endDate ?? '')} ·{' '}
-            {snapshot.trip.memberNames.length > 0
-              ? snapshot.trip.memberNames.join('、')
-              : `${snapshot.trip.memberCount} 人`}
+            {memberNames.length > 0
+              ? memberNames.join('、')
+              : `${snapshot.trip.memberCount ?? 0} 人`}
           </Text>
         </View>
       )}
@@ -89,9 +96,9 @@ export function MemoryCard({
               另有 {snapshot.expenseSummary.pendingRateCount} 笔待补汇率，未计入合计
             </Text>
           )}
-          {Object.keys(snapshot.expenseSummary.byCategory).length > 0 && (
+          {Object.keys(byCategory).length > 0 && (
             <View className="memory__cats">
-              {Object.entries(snapshot.expenseSummary.byCategory).map(([cat, v]) => (
+              {Object.entries(byCategory).map(([cat, v]) => (
                 <Text className="chip" key={cat}>
                   {cat} ¥{minorToYuan(v)}
                 </Text>
