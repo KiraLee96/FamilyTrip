@@ -1,0 +1,60 @@
+name: CI - 校验、测试与构建
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-build:
+    name: Lint / Typecheck / Test / Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.0.1
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 校验 Prisma Schema 并生成客户端
+        working-directory: apps/server
+        env:
+          DATABASE_URL: mysql://placeholder:placeholder@127.0.0.1:3306/family_trip
+        run: |
+          pnpm exec prisma validate
+          pnpm exec prisma generate
+
+      - name: 代码规范检查（ESLint）
+        run: pnpm run lint
+
+      - name: 类型检查（TypeScript）
+        run: pnpm run typecheck
+
+      - name: 运行全部单测与验收测试（Server + Client）
+        run: pnpm run test
+
+      - name: 构建后端产物（apps/server）
+        run: pnpm --filter @family-trip/server run build
+
+      - name: 构建小程序产物（apps/client weapp）
+        run: pnpm --filter @family-trip/client run build:weapp
+
+      - name: 构建 H5 产物（apps/client h5）
+        run: pnpm --filter @family-trip/client run build:h5
