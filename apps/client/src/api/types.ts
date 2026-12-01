@@ -199,7 +199,10 @@ export interface WishVoteResult {
 /** 心愿（愿望池条目） */
 export interface Wish {
   id: string;
+  /** 最近一次关联的行程 ID（兼容旧后端/旧客户端）；多对多真值在 tripIds */
   tripId?: string;
+  /** 关联的全部有效行程 ID 列表（2026-11-19 多对多改造） */
+  tripIds: string[];
   familyId: string;
   title: string;
   note?: string;
@@ -209,6 +212,31 @@ export interface Wish {
   votedByMe: boolean;
   status: 'OPEN' | 'ADOPTED' | 'ARCHIVED';
   tags?: string[];
+}
+
+/** 心愿转出行草稿入参（POST /wishes/to-trip-draft） */
+export interface WishToTripInput {
+  familyId: string;
+  wishIds?: string[];
+  title?: string;
+  startDate?: string;
+  endDate?: string;
+  timezone?: string;
+}
+
+/** 心愿转出行草稿结果 */
+export interface WishToTripResult {
+  trip: Trip;
+  promotedWishIds: string[];
+}
+
+/** 更新心愿入参（PATCH /wishes/:id） */
+export interface WishUpdateInput {
+  title?: string;
+  note?: string;
+  status?: 'OPEN' | 'ADOPTED' | 'ARCHIVED';
+  tripId?: string | null;
+  priority?: number;
 }
 
 /**

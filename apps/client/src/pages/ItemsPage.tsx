@@ -19,8 +19,12 @@ import { ChecklistPanel } from '../components/ChecklistPanel';
 import { Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { useAsync } from '../hooks/useAsync';
+import { useShareCard } from '../hooks/useShareCard';
 
 export function ItemsPage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const q = useAsync(
     useCallback(() => api.listFamilies(), []),
     [],

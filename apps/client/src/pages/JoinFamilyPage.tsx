@@ -15,8 +15,12 @@ import { api } from '../api/index';
 import { navigate, back, useRouteParams } from '../nav';
 import { Icon } from '../components/Icon';
 import { PageLayout } from '../components/PageLayout';
+import { useShareCard } from '../hooks/useShareCard';
 
 export function JoinFamilyPage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const params = useRouteParams<{ invite?: string }>();
   const [code, setCode] = useState((params.invite ?? '').toUpperCase());
   const [displayName, setDisplayName] = useState('');

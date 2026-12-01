@@ -139,6 +139,7 @@ installSessionRecoverer(forceRelogin);
 async function runBootstrap(): Promise<void> {
   // 🔴 必须绕过闸门：bootstrap 自己要发 /auth/login 与 /auth/me，
   //    若这些请求也去等闸门，就会「等自己」而永久挂起。
+  //    http 层按路径白名单放行，页面同期的 /trips 等仍会等闸门，不会裸奔。
   setGateBypass(true);
   try {
     await runBootstrapInner();

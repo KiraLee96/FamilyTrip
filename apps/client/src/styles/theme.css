@@ -4192,6 +4192,11 @@ p {
   margin-bottom: 10px;
 }
 
+/* 封面标题输入（2026-11-19 自定义封面标题）：紧凑间距，不抢占画布空间 */
+.poster-title-field {
+  margin-bottom: 10px;
+}
+
 /* 画布可视区：等比缩放后装进弹层，超出裁掉（画布本身仍按 750 逻辑宽绘制） */
 .poster-sheet__canvas-box {
   width: 100%;

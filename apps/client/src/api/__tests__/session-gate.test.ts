@@ -28,7 +28,7 @@ vi.mock('@tarojs/taro', () => ({
   },
 }));
 
-import { createHttpClient, installSessionGate, setToken } from '../http';
+import { createHttpClient, installSessionGate, setGateBypass, setToken } from '../http';
 
 /** 让出几个微任务，给 request() 里 await 闸门的挂起点执行的机会 */
 async function tick(n = 4): Promise<void> {
@@ -103,6 +103,44 @@ describe('登录闸门 · 首屏请求不再裸奔', () => {
     const init = requestSpy.mock.calls[0]?.[0] as { header?: Record<string, string> };
     expect(init.header?.['Authorization']).toBe('Bearer fresh-token');
 
+    setToken(undefined);
+  });
+
+  it('bootstrap 期间（gateBypass=true）页面请求仍须等闸门，不裸奔', async () => {
+    requestSpy.mockReset();
+    requestSpy.mockResolvedValue({
+      statusCode: 200,
+      data: { code: 0, message: 'ok', data: { items: [] } },
+    });
+
+    const api = createHttpClient();
+    // 模拟冷启动：Storage 有过期 token，bootstrap 正在跑（gateBypass 已置位），
+    // 页面 effect 此时挂载并发 /trips —— 这条正是 2026-12-01 Console 里的 401。
+    setToken('stale-token');
+    setGateBypass(true);
+
+    let release!: () => void;
+    installSessionGate(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    const pending = api.listTrips();
+    await tick();
+    // 🔴 关键：gateBypass 只放行 /auth/login 与 /auth/me，/trips 必须挂起等闸门
+    expect(requestSpy).not.toHaveBeenCalled();
+
+    setToken('fresh-token');
+    release();
+    await pending;
+
+    expect(requestSpy).toHaveBeenCalledTimes(1);
+    const init = requestSpy.mock.calls[0]?.[0] as { header?: Record<string, string> };
+    expect(init.header?.['Authorization']).toBe('Bearer fresh-token');
+
+    setGateBypass(false);
     setToken(undefined);
   });
 

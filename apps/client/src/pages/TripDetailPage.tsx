@@ -27,6 +27,7 @@ import type {
   MemorySnapshot,
   TransportMode,
   Trip,
+  Wish,
 } from '../api/types';
 import { DateRangeSheet } from '../components/Calendar';
 import { BillImportSheet } from '../components/BillImportSheet';
@@ -40,7 +41,9 @@ import { PageLayout } from '../components/PageLayout';
 import { RegionSheet } from '../components/RegionPicker';
 import { Progress, StatusChip, dateRange, shortDate, weekday } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
+import { useShareCard } from '../hooks/useShareCard';
 import { rangeText } from '../utils/calendar';
+import { DEFAULT_CENTER, resolveCityCenter } from '../utils/cityCoords';
 import {
   EXPENSE_CATEGORIES,
   TRANSPORT_LABEL,
@@ -51,6 +54,7 @@ import {
   tripDisplayStatus,
   tripIsEnded,
 } from '../utils/constants';
+import { describeChooseLocationFailure, runLocationPicker } from '../utils/locationPicker';
 import { previewPhotos } from '../utils/preview';
 import { pickAndUploadPhotos } from '../utils/upload';
 import {
@@ -166,6 +170,18 @@ function TripDetailContent() {
     [tripId],
   );
 
+  /**
+   * 页面级转发（早退分支之前注册）。
+   * 2026-11-19：详情页恢复转发 —— 之前刻意不注册是为了避免「不带邀请码的卡片
+   * 被误当成加入邀请」，现在改为转发卡片指向**详情页自身**、标题带上行程名，
+   * 语义是「分享这场出行安排」而非「邀请加入」，不会误导对方。
+   * 真正带邀请码的加入卡片仍在 TripManagePage / TripCreatePage。
+   */
+  useShareCard(() => ({
+    title: trip.data ? `${trip.data.trip.title} · 行程安排` : '来看看这场家庭出行',
+    path: `/pages/TripDetailPage?id=${tripId}`,
+  }));
+
   /** 编辑行程（标题 / 起止日期 / 目的地）内联表单开关 */
   const [editingTrip, setEditingTrip] = useState(false);
   /** 行程长图弹层（已结束行程的分享入口，2026-10-26 反馈第 4 条） */
@@ -181,9 +197,29 @@ function TripDetailContent() {
     setLocalImages((m) => ({ ...m, [assetId]: localPath }));
   }, []);
 
+  // 关联心愿相关状态与请求
+  const wishesQ = useAsync(
+    useCallback(() => api.listWishes(undefined, tripId), [tripId]),
+    [tripId],
+  );
+  const [wishSheetOpen, setWishSheetOpen] = useState(false);
+  const [selectedWishIds, setSelectedWishIds] = useState<Set<string>>(new Set());
+  const [wishLinkingBusy, setWishLinkingBusy] = useState(false);
+
+  const familyId = trip.data?.trip.familyId;
+  const familyWishesQ = useAsync(
+    useCallback(
+      () => (familyId ? api.listWishes(familyId) : Promise.resolve<Wish[]>([])),
+      [familyId],
+    ),
+    [familyId],
+  );
+
   // 2026-10-26：邀请码/参与人搬到独立的「行程管理」页（TripManagePage），
-  // 详情页不再注册 useShareAppMessage —— 分享带码的入口统一在管理页，
-  // 避免详情页出现一个"分享出去不带码"的转发卡片（上一轮反馈 4 的同类坑）。
+  // 带邀请码的加入卡片只在管理页/创建页生成 —— 避免详情页发出"看起来像邀请、
+  // 其实没码"的卡片（上一轮反馈 4 的同类坑）。
+  // 2026-11-19：详情页的转发卡片已恢复（见上方 useShareCard），但它指向详情页
+  // 自身、标题带行程名，语义是分享安排而非邀请加入，与上面的约束不冲突。
 
   if (trip.loading) return <Loading />;
   if (trip.error) return <ErrorBox message={trip.error} onRetry={trip.reload} />;
@@ -195,6 +231,57 @@ function TripDetailContent() {
   const detail = trip.data;
   const t = detail.trip;
   const tripMembers = detail.members ?? [];
+
+  // 2026-11-19：多对多改造 —— 列出本家庭所有未归档且尚未关联当前行程的心愿
+  const candidateWishes = (familyWishesQ.data ?? []).filter(
+    (w) => w.status !== 'ARCHIVED' && !(w.tripIds ?? []).includes(tripId),
+  );
+
+  const openLinkWishSheet = () => {
+    setSelectedWishIds(new Set());
+    void familyWishesQ.reload();
+    setWishSheetOpen(true);
+  };
+
+  const handleLinkWishes = async () => {
+    if (selectedWishIds.size === 0) {
+      setWishSheetOpen(false);
+      return;
+    }
+    setWishLinkingBusy(true);
+    try {
+      await Promise.all(Array.from(selectedWishIds).map((wId) => api.linkWishTrip(wId, tripId)));
+      void Taro.showToast({ title: '心愿关联成功', icon: 'success' });
+      setWishSheetOpen(false);
+      wishesQ.reload();
+    } catch (e: unknown) {
+      void Taro.showToast({
+        title: e instanceof Error ? e.message : '关联失败',
+        icon: 'none',
+      });
+    } finally {
+      setWishLinkingBusy(false);
+    }
+  };
+
+  const handleUnlinkWish = async (wish: Wish) => {
+    const res = await Taro.showModal({
+      title: '解绑心愿',
+      content: `确定解除「${wish.title}」与当前行程的关联？`,
+      confirmText: '解绑',
+    });
+    if (!res.confirm) return;
+    try {
+      await api.unlinkWishTrip(wish.id, tripId);
+      void Taro.showToast({ title: '已解除关联', icon: 'success' });
+      wishesQ.reload();
+    } catch (e: unknown) {
+      void Taro.showToast({
+        title: e instanceof Error ? e.message : '解绑失败',
+        icon: 'none',
+      });
+    }
+  };
 
   /**
    * 只读口径（2026-10-26 二次调整，反馈「已结束不能再新增安排」）。
@@ -285,6 +372,65 @@ function TripDetailContent() {
           </View>
         )}
 
+        {/* 关联心愿展示与管理 */}
+        <View
+          style={{ marginTop: 10, padding: '8px 10px', background: '#faf7ee', borderRadius: 8 }}
+        >
+          <View className="row-between" style={{ alignItems: 'center', marginBottom: 4 }}>
+            <Text style={{ fontSize: 13, fontWeight: 600, color: '#2b261f' }}>
+              <Icon name="heart" size={13} /> 关联心愿 ({(wishesQ.data ?? []).length})
+            </Text>
+            {!ro && (
+              <Text
+                style={{ fontSize: 12, color: '#1e5b45', cursor: 'pointer', padding: '2px 6px' }}
+                onClick={openLinkWishSheet}
+              >
+                ＋ 关联心愿
+              </Text>
+            )}
+          </View>
+          {(wishesQ.data ?? []).length > 0 ? (
+            <View
+              style={{
+                display: 'flex',
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                gap: 6,
+                marginTop: 4,
+              }}
+            >
+              {(wishesQ.data ?? []).map((w) => (
+                <View
+                  key={w.id}
+                  className="chip"
+                  style={{
+                    background: '#fef3e2',
+                    color: '#974a00',
+                    display: 'inline-flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <Text>{w.title}</Text>
+                  {!ro && (
+                    <Text
+                      style={{ fontSize: 12, marginLeft: 4, color: '#c27803', cursor: 'pointer' }}
+                      onClick={() => void handleUnlinkWish(w)}
+                    >
+                      ✕
+                    </Text>
+                  )}
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text className="muted" style={{ fontSize: 12 }}>
+              暂无关联心愿{!ro ? '，可从家庭心愿池勾选加入' : ''}
+            </Text>
+          )}
+        </View>
+
         {/*
           行程管理入口（2026-10-26 信息架构调整）：
           邀请码与参与人不再各占一张卡，统一收进「行程管理」页；
@@ -307,17 +453,18 @@ function TripDetailContent() {
         </View>
 
         {/*
-          邀请同行人：直达管理页的邀请区块（她要求"最上面加一个按钮"）。
-          🔴 已结束（closed 或 ended）时**不再给邀请入口**（2026-10-26 反馈第 4 条），
-             改为「分享行程长图」—— 结束的行程只分享安排，不招募同行者。
+          2026-11-19 需求变更：「无论行程是否完成，都可以分享长图」。
+          · 分享行程长图 = 常驻按钮，任何状态（含 DRAFT/PLANNED/ONGOING）都可见；
+          · 邀请同行人 = 只在未结束（!closed && !ended）时出现，仍遵守 2026-10-26
+            反馈第 4 条「结束的行程不招募同行者」。
+          两者不再二选一 —— 未结束行程既能邀请、也能分享计划长图。
         */}
         <View className="trip__ops">
-          {closed || ended ? (
-            <View className="btn btn--ghost trip__op" onClick={() => setPosterOpen(true)}>
-              <Icon name="share" size={13} />
-              分享行程长图
-            </View>
-          ) : (
+          <View className="btn btn--ghost trip__op" onClick={() => setPosterOpen(true)}>
+            <Icon name="share" size={13} />
+            分享行程长图
+          </View>
+          {!closed && !ended ? (
             <View
               className="btn btn--ghost trip__op trip__op--accent"
               onClick={() => navigate(`/trips/${tripId}/manage`)}
@@ -325,7 +472,7 @@ function TripDetailContent() {
               <Icon name="link" size={13} />
               邀请同行人
             </View>
-          )}
+          ) : null}
           {!ro && (
             <View className="btn btn--ghost trip__op" onClick={() => setEditingTrip((v) => !v)}>
               <Icon name="edit" size={13} />
@@ -396,6 +543,7 @@ function TripDetailContent() {
             tripId={tripId}
             familyId={t.familyId}
             defaultDate={t.startDate ?? undefined}
+            destination={t.destinations?.[0]?.name}
             localImages={localImages}
             onImageUploaded={rememberImage}
             readonly={itineraryRo}
@@ -420,6 +568,82 @@ function TripDetailContent() {
 
       {posterOpen && (
         <TripPosterSheet tripId={tripId} tripTitle={t.title} onClose={() => setPosterOpen(false)} />
+      )}
+
+      {wishSheetOpen && (
+        <View className="sheet-root">
+          <View className="sheet-mask" onClick={() => setWishSheetOpen(false)} />
+          <View className="sheet">
+            <View className="sheet__head">
+              <Text className="sheet__title">关联家庭心愿到本次行程</Text>
+              <View className="sheet__close" onClick={() => setWishSheetOpen(false)}>
+                <Icon name="close" size={15} />
+              </View>
+            </View>
+
+            <View style={{ maxHeight: 300, overflowY: 'auto', margin: '8px 0' }}>
+              {candidateWishes.length === 0 ? (
+                <Empty text="家庭心愿池中暂无可关联的心愿" />
+              ) : (
+                candidateWishes.map((cw) => {
+                  const isSelected = selectedWishIds.has(cw.id);
+                  return (
+                    <View
+                      key={cw.id}
+                      className="row-between"
+                      style={{
+                        padding: '10px 12px',
+                        borderBottom: '1px solid #f0ece1',
+                        alignItems: 'center',
+                      }}
+                      onClick={() => {
+                        const next = new Set(selectedWishIds);
+                        if (next.has(cw.id)) next.delete(cw.id);
+                        else next.add(cw.id);
+                        setSelectedWishIds(next);
+                      }}
+                    >
+                      <View style={{ flex: 1, marginRight: 10 }}>
+                        <Text style={{ fontSize: 14, fontWeight: 500 }}>{cw.title}</Text>
+                        {cw.note && (
+                          <Text
+                            className="muted"
+                            style={{ fontSize: 12, display: 'block', marginTop: 2 }}
+                          >
+                            {cw.note}
+                          </Text>
+                        )}
+                      </View>
+                      <View style={{ color: isSelected ? '#1e5b45' : '#a89e88' }}>
+                        <Icon name={isSelected ? 'check' : 'circle'} size={16} />
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+
+            <View className="sheet__ops">
+              <View className="btn btn--ghost sheet__op" onClick={() => setWishSheetOpen(false)}>
+                取消
+              </View>
+              <View
+                className={`btn sheet__op ${wishLinkingBusy ? 'btn--busy' : ''}`}
+                onClick={
+                  wishLinkingBusy || selectedWishIds.size === 0
+                    ? undefined
+                    : () => void handleLinkWishes()
+                }
+              >
+                {wishLinkingBusy
+                  ? '关联中…'
+                  : selectedWishIds.size > 0
+                    ? `确认关联 (${selectedWishIds.size})`
+                    : '确认关联'}
+              </View>
+            </View>
+          </View>
+        </View>
       )}
     </PageLayout>
   );
@@ -714,6 +938,7 @@ function ItineraryTab({
   tripId,
   familyId,
   defaultDate,
+  destination,
   localImages,
   onImageUploaded,
   readonly = false,
@@ -721,6 +946,8 @@ function ItineraryTab({
   tripId: string;
   familyId: string;
   defaultDate?: string;
+  /** 行程目的地（首个），无坐标标记时用来把地图视野落到该城市 */
+  destination?: string;
   /** 本会话上传图片的本地路径（assetId → tempFilePath），透传给卡片渲染 */
   localImages: Record<string, string>;
   onImageUploaded: (assetId: string, localPath: string) => void;
@@ -746,12 +973,21 @@ function ItineraryTab({
         .sort((a, b) => a.date.localeCompare(b.date) || a.sortOrder - b.sortOrder),
     [items],
   );
+  /**
+   * 地图中心（2026-11-19 调整）
+   * ==========================================================================
+   * 旧口径：无带坐标的安排 → 本意回退北京，但卡片整体被 `pinned.length >= 1`
+   * 挡掉，等价于「线上历史数据 lat/lng 为 NULL 时地图整块消失」。
+   * 新口径：有标记取质心；无标记落到行程目的地城市；目的地也识别不出才用默认。
+   */
   const center = useMemo(() => {
-    if (pinned.length === 0) return { lat: 39.9042, lng: 116.4074 };
+    if (pinned.length === 0) {
+      return resolveCityCenter(destination) ?? DEFAULT_CENTER;
+    }
     const sumLat = pinned.reduce((s, i) => s + (i.lat ?? 0), 0);
     const sumLng = pinned.reduce((s, i) => s + (i.lng ?? 0), 0);
     return { lat: sumLat / pinned.length, lng: sumLng / pinned.length };
-  }, [pinned]);
+  }, [pinned, destination]);
   const markers = useMemo(
     () =>
       pinned.map((i, idx) => ({
@@ -785,14 +1021,15 @@ function ItineraryTab({
 
   return (
     <>
-      {pinned.length >= 1 && (
+      {/* 2026-11-19：有安排就渲染地图（无坐标时落到目的地城市），不再以「有坐标」为门槛 */}
+      {items.length >= 1 && (
         <View className="map-card">
           {IS_WEAPP && !mapFailed ? (
             <Map
               className="map-card__canvas"
               latitude={center.lat}
               longitude={center.lng}
-              scale={pinned.length > 1 ? 10 : 13}
+              scale={pinned.length > 1 ? 10 : pinned.length === 1 ? 13 : 11}
               markers={markers}
               polyline={polyline}
               // 地图加载失败（无定位权限/组件异常）→ 降级为坐标列表，不空屏
@@ -803,6 +1040,11 @@ function ItineraryTab({
               <Text className="map-card__fb-title">
                 <Icon name="map" size={14} /> 路线预览（{pinned.length} 个标记）
               </Text>
+              {pinned.length === 0 && (
+                <Text className="map-card__fb-coord">
+                  安排还没有标记地点{readonly ? '' : '，编辑安排可地图选点'}
+                </Text>
+              )}
               {pinned.map((i, idx) => (
                 <View className="map-card__fb-row" key={i.id}>
                   <Text className="map-card__fb-idx">{idx + 1}</Text>
@@ -815,12 +1057,19 @@ function ItineraryTab({
             </View>
           )}
           <View className="map-card__legend">
-            {TRANSPORT_MODES.filter((m) => pinned.some((i) => i.transport === m)).map((m) => (
-              <Text className="map-card__legend-item" key={m}>
-                <Icon name={TRANSPORT_ICON[m]} size={13} />
-                {TRANSPORT_LABEL[m]}
+            {pinned.length === 0 ? (
+              <Text className="map-card__legend-item">
+                <Icon name="map" size={13} />
+                安排还没有标记地点{readonly ? '' : '，编辑安排可地图选点'}
               </Text>
-            ))}
+            ) : (
+              TRANSPORT_MODES.filter((m) => pinned.some((i) => i.transport === m)).map((m) => (
+                <Text className="map-card__legend-item" key={m}>
+                  <Icon name={TRANSPORT_ICON[m]} size={13} />
+                  {TRANSPORT_LABEL[m]}
+                </Text>
+              ))
+            )}
           </View>
         </View>
       )}
@@ -1001,15 +1250,37 @@ function ItineraryForm({
   const [err, setErr] = useState('');
 
   const pickLocation = useCallback(async () => {
-    try {
-      // 小程序原生选点；H5 端 chooseLocation 不可用，降级为手动填地点
-      const res = await Taro.chooseLocation({});
-      if (res.name) setLocation(res.name);
-      setLat(res.latitude);
-      setLng(res.longitude);
-    } catch {
-      void Taro.showToast({ title: '当前环境不支持地图选点，请手动填写地点', icon: 'none' });
+    const result = await runLocationPicker({
+      isWeapp: IS_WEAPP,
+      // 基础库 2.32.3+ 才有隐私授权 API；老版本跳过，由 chooseLocation 自行弹授权
+      isPrivacyApiAvailable: () => typeof Taro.requirePrivacyAuthorize === 'function',
+      requirePrivacyAuthorize: () =>
+        new Promise<void>((resolve, reject) => {
+          Taro.requirePrivacyAuthorize({
+            success: () => resolve(),
+            fail: (e) => reject(new Error(e.errMsg)),
+          });
+        }),
+      getSetting: async () => {
+        const res = await Taro.getSetting();
+        return { authSetting: { 'scope.userLocation': res.authSetting['scope.userLocation'] } };
+      },
+      authorize: (scope) => Taro.authorize({ scope }),
+      chooseLocation: async () => {
+        const res = await Taro.chooseLocation({});
+        return { name: res.name, latitude: res.latitude, longitude: res.longitude };
+      },
+    });
+
+    if (result.ok) {
+      if (result.name !== '') setLocation(result.name);
+      setLat(result.lat);
+      setLng(result.lng);
+      return;
     }
+    // 用户取消不打扰；其余按真实失败原因给可行动提示，不再一律谎报「环境不支持」
+    const hint = describeChooseLocationFailure(result.kind, result.errMsg);
+    if (hint !== '') void Taro.showToast({ title: hint, icon: 'none' });
   }, []);
 
   // ---- 正文块编辑（增 / 删 / 改 / 上下移）----

@@ -21,7 +21,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Canvas, Text, View } from '@tarojs/components';
+import { Canvas, Input, Text, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
@@ -231,9 +231,26 @@ export function TripPosterSheet({
   /** 缩放比：750 逻辑宽等比缩到可视区 */
   const [scale, setScale] = useState(0.46);
   const drewRef = useRef(false);
+  /**
+   * 封面标题（2026-11-19 需求：允许自定义）。
+   * 默认取行程标题；用户编辑过后不再被异步 loading 的 trip.title 覆盖。
+   */
+  const [coverTitle, setCoverTitle] = useState(tripTitle);
+  const titleTouchedRef = useRef(false);
+  const setTitle = (v: string) => {
+    titleTouchedRef.current = true;
+    setCoverTitle(v);
+  };
 
   const items = q.data ?? [];
   const t = trip.data;
+
+  // 行程标题异步到位后同步为默认值；仅在用户未编辑过时生效
+  useEffect(() => {
+    if (!titleTouchedRef.current && tripTitle !== '' && tripTitle !== coverTitle) {
+      setCoverTitle(tripTitle);
+    }
+  }, [tripTitle]);
 
   // 视口宽度 → 缩放比（一次计算，避免每帧量 DOM）
   useEffect(() => {
@@ -264,7 +281,7 @@ export function TripPosterSheet({
       const dateText = [t.startDate, t.endDate].filter(Boolean).join(' ~ ');
       const destinations = (t.destinations ?? []).map((d) => d.name).join(' · ');
       const { data } = buildPosterData(
-        t.title,
+        coverTitle.trim() === '' ? t.title : coverTitle.trim(),
         dateText === '' ? '日期待定' : dateText,
         destinations,
         items,
@@ -315,7 +332,7 @@ export function TripPosterSheet({
     } finally {
       setBusy(false);
     }
-  }, [t, items, height]);
+  }, [t, items, height, coverTitle]);
 
   // 数据就绪后自动生成一次
   useEffect(() => {
@@ -342,19 +359,40 @@ export function TripPosterSheet({
     void Taro.showToast({ title: '已开始下载', icon: 'none' });
   };
 
-  /** 分享图片（小程序走原生分享面板；H5 无此能力，引导保存） */
+  /** 分享图片（小程序走微信分享面板；H5 优先系统分享面板，不支持则引导保存） */
   const share = async (): Promise<void> => {
     if (imagePath === '') return;
-    if (!IS_WEAPP) {
-      void Taro.showToast({ title: '网页版请先保存图片再发送', icon: 'none' });
+    if (IS_WEAPP) {
+      try {
+        // 基础库 2.14.4+；可发给微信好友/朋友圈。老版本 reject → 降级保存相册
+        await Taro.showShareImageMenu({ path: imagePath });
+      } catch {
+        void Taro.showToast({ title: '当前微信版本不支持直接分享，已改为保存图片', icon: 'none' });
+        await save();
+      }
+      return;
+    }
+    // H5：Web Share API 调起系统分享面板（手机浏览器可用，需用户手势+https）
+    // 🔴 DOM lib 已内置 Navigator.share/canShare，签名以 ShareData 为准；
+    //    files 字段在 TS 5.6 的 ShareData 中可能缺席，故用结构化断言而非扩展 Navigator。
+    if (typeof navigator.share !== 'function' || !imagePath.startsWith('data:')) {
+      void Taro.showToast({ title: '当前浏览器不支持直接分享，请先保存图片', icon: 'none' });
       return;
     }
     try {
-      // 基础库 2.14.4+；老版本会 reject，降级为保存相册
-      await Taro.showShareImageMenu({ path: imagePath });
+      // dataURL → Blob → File，走系统分享面板发送图片
+      const res = await fetch(imagePath);
+      const blob = await res.blob();
+      const file = new File([blob], `${coverTitle || tripTitle}-行程长图.png`, {
+        type: 'image/png',
+      });
+      const shareData = { files: [file], title: coverTitle || tripTitle };
+      if (typeof navigator.canShare === 'function' && !navigator.canShare(shareData)) {
+        throw new Error('文件分享不可用');
+      }
+      await navigator.share(shareData);
     } catch {
-      void Taro.showToast({ title: '当前微信版本不支持直接分享，已改为保存图片', icon: 'none' });
-      await save();
+      void Taro.showToast({ title: '分享已取消或不可用，可先保存图片', icon: 'none' });
     }
   };
 
@@ -376,8 +414,20 @@ export function TripPosterSheet({
         ) : (
           <>
             <Text className="sheet__hint poster-hint">
-              仅含行程安排，不含邀请码 —— 结束的行程只分享回忆
+              仅含行程安排，不含邀请码 —— 未完成也能分享计划
             </Text>
+
+            {/* 封面标题可自定义（2026-11-19）；留空则回退行程原标题 */}
+            <View className="field poster-title-field">
+              <Text className="field__label">封面标题</Text>
+              <Input
+                className="input"
+                value={coverTitle}
+                onInput={(e) => setTitle(e.detail.value)}
+                placeholder="给这张长图起个标题"
+                maxlength={40}
+              />
+            </View>
 
             {err !== '' ? (
               <View className="poster-err">

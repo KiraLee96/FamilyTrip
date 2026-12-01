@@ -181,4 +181,12 @@ describe('drawPoster 绘制', () => {
     expect(POSTER_WIDTH).toBe(750);
     expect(painter.rects).toBeGreaterThan(0);
   });
+
+  it('封面标题用自定义值渲染（2026-11-19 自定义封面标题）', () => {
+    const painter = fakePainter();
+    drawPoster(painter, makeData(1, '外婆的暖冬小记'));
+    const all = painter.texts.join('|');
+    expect(all).toContain('外婆的暖冬小记');
+    expect(all).not.toContain('国庆 · 青岛看海');
+  });
 });

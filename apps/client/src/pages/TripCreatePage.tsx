@@ -33,7 +33,7 @@ import { ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { RegionSheet } from '../components/RegionPicker';
 import { NoFamilyHint } from '../components/shared';
-import { navigate } from '../nav';
+import { navigate, useRouteParams } from '../nav';
 import { useAsync, type AsyncState } from '../hooks/useAsync';
 import { useSession } from '../hooks/useSession';
 import { rangeText } from '../utils/calendar';
@@ -72,7 +72,11 @@ export function TripCreatePage() {
   const [override, setOverride] = useState<{ familyId: string; ids: Set<string> } | null>(null);
   const selectedIds = override?.familyId === familyId ? override.ids : defaultSel;
 
-  const [title, setTitle] = useState('');
+  const routeParams = useRouteParams<{ sourceWishId?: string; title?: string }>();
+
+  const [title, setTitle] = useState(() =>
+    routeParams.title ? decodeURIComponent(routeParams.title) : '',
+  );
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   /** 目的地（地区）：支持多个，整体随 createTrip 一起提交 */
@@ -200,6 +204,14 @@ export function TripCreatePage() {
         );
       } catch (e) {
         console.warn('[trip-create] 默认清单播种失败（不影响行程创建）：', e);
+      }
+      // 若是从心愿跳转过来，关联心愿到该行程（多对多接口）
+      if (routeParams.sourceWishId) {
+        try {
+          await api.linkWishTrip(routeParams.sourceWishId, trip.id);
+        } catch (e) {
+          console.warn('[trip-create] 来源心愿关联失败（不影响行程创建）：', e);
+        }
       }
       setCreated({ tripId: trip.id, title: trip.title });
     } catch (e) {

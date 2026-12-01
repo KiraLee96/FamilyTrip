@@ -32,6 +32,18 @@ export default {
     'pages/JoinFamilyPage',
     'pages/JoinTripPage',
   ],
+  /**
+   * 隐私接口声明（微信强制）。
+   * ==========================================================================
+   * 行程安排的「地图选点」走 Taro.chooseLocation（见 TripDetailPage 的
+   * ItineraryForm），属于微信隐私接口：未在 app.json 声明 requiredPrivateInfos
+   * 时，真机调用直接 fail，选点弹窗根本不出现 —— 表现为「地图插件没了」。
+   *
+   * 🔴 除了这里，还必须在「微信公众平台 → 设置 → 服务内容声明 → 用户隐私保护
+   *    指引」里勾选「位置信息」用途，否则仍会报
+   *    api scope is not declared in the privacy agreement。
+   */
+  requiredPrivateInfos: ['chooseLocation'],
   window: {
     backgroundTextStyle: 'light',
     navigationBarBackgroundColor: '#f5f0e4',

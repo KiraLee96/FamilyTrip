@@ -23,6 +23,7 @@ import { PageLayout } from '../components/PageLayout';
 import { StatusChip, dateRange } from '../components/shared';
 import { tripDisplayStatus, tripIsEnded } from '../utils/constants';
 import { useAsync } from '../hooks/useAsync';
+import { useShareCard } from '../hooks/useShareCard';
 
 /** 行程所属年份（优先出发日，其次结束日） */
 function tripYear(t: Trip): number | null {
@@ -45,6 +46,9 @@ const REST_LABEL: Partial<Record<TripStatus, string>> = {
 };
 
 export function TripsPage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const nowYear = new Date().getFullYear();
   const [yearFilter, setYearFilter] = useState<number | 'all'>('all');
 

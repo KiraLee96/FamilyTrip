@@ -41,6 +41,9 @@ import type {
   TripUpdateInput,
   User,
   Wish,
+  WishToTripInput,
+  WishToTripResult,
+  WishUpdateInput,
 } from './types';
 
 /**
@@ -105,23 +108,6 @@ const MEMBERS: FamilyMember[] = [
 
 const TRIPS: Trip[] = [
   {
-    id: '101',
-    familyId: '10',
-    title: '国庆 · 青岛看海',
-    status: 'PLANNED',
-    startDate: '2026-10-01',
-    endDate: '2026-10-05',
-    timezone: 'Asia/Shanghai',
-    destinations: [
-      { name: '青岛', note: '栈桥 / 八大关' },
-      { name: '崂山', note: '一日游' },
-    ],
-    // 2026-10-27：预算 ¥5000（最小单位「分」）。102/103 故意不设预算，
-    // 用来看「未设预算」与「已设预算」两种形态。
-    budgetMinor: '500000',
-    version: 3,
-  },
-  {
     id: '102',
     familyId: '10',
     title: '春节 · 回老家',
@@ -148,39 +134,6 @@ const TRIPS: Trip[] = [
 /** 出行成员种子（对齐后端 tripMember 行：create 时创建者自动为 LEADER） */
 const TRIP_MEMBERS: TripMember[] = [
   {
-    id: '9001',
-    tripId: '101',
-    userId: '1',
-    role: 'LEADER',
-    isExternal: false,
-    accessLevel: 'ACTIVE',
-    displayName: '爸爸',
-    managedBy: null,
-    joinedAt: '2026-09-01T00:00:00.000Z',
-  },
-  {
-    id: '9002',
-    tripId: '101',
-    userId: null,
-    role: 'MEMBER',
-    isExternal: false,
-    accessLevel: 'ACTIVE',
-    displayName: '妈妈',
-    managedBy: '7001',
-    joinedAt: '2026-09-01T00:00:00.000Z',
-  },
-  {
-    id: '9003',
-    tripId: '101',
-    userId: null,
-    role: 'MEMBER',
-    isExternal: false,
-    accessLevel: 'ACTIVE',
-    displayName: '爷爷',
-    managedBy: '7001',
-    joinedAt: '2026-09-01T00:00:00.000Z',
-  },
-  {
     // 已结束的出行：成员转 HISTORICAL_READONLY（B6 历史只读保留）
     id: '9004',
     tripId: '103',
@@ -196,7 +149,6 @@ const TRIP_MEMBERS: TripMember[] = [
 
 /** 行程邀请码种子（与家庭邀请码同规则：8 位、去易混字符） */
 const TRIP_INVITES: TripInvite[] = [
-  { tripId: '101', inviteCode: 'TRIP7QM2', updatedAt: '2026-09-01T00:00:00.000Z' },
   { tripId: '103', inviteCode: 'TRIP4KX9', updatedAt: '2026-07-10T00:00:00.000Z' },
 ];
 
@@ -204,6 +156,7 @@ const WISHES: Wish[] = [
   {
     id: '201',
     familyId: '10',
+    tripIds: [],
     title: '带孩子赶海捡贝壳',
     note: '退潮时去，提前查潮汐表',
     votes: 4,
@@ -214,6 +167,7 @@ const WISHES: Wish[] = [
   {
     id: '202',
     familyId: '10',
+    tripIds: [],
     title: '住一次海景民宿',
     note: '要能看日出的朝向',
     votes: 3,
@@ -224,6 +178,7 @@ const WISHES: Wish[] = [
   {
     id: '203',
     familyId: '10',
+    tripIds: [],
     title: '吃一顿现捞海鲜',
     votes: 2,
     votedByMe: true,
@@ -233,6 +188,7 @@ const WISHES: Wish[] = [
   {
     id: '204',
     familyId: '10',
+    tripIds: [],
     title: '崂山看日出',
     note: '要早起，考虑住山下',
     votes: 1,
@@ -243,6 +199,8 @@ const WISHES: Wish[] = [
   {
     id: '205',
     familyId: '10',
+    tripId: '103',
+    tripIds: ['103'],
     title: '拍一张全家福',
     votes: 5,
     votedByMe: true,
@@ -1103,6 +1061,17 @@ export function createMockClient(): ApiClient {
       state.tripMembers = state.tripMembers.filter((m) => m.tripId !== id);
       state.tripInvites = state.tripInvites.filter((v) => v.tripId !== id);
       state.itinerary = state.itinerary.filter((it) => it.tripId !== id);
+      // 2026-11-19：级联解除心愿关联；无剩余关联且为 ADOPTED 时退回 OPEN
+      for (const w of state.wishes) {
+        if (!w.tripIds.includes(id) && w.tripId !== id) continue;
+        w.tripIds = w.tripIds.filter((tid) => tid !== id);
+        if (w.tripIds.length > 0) {
+          w.tripId = w.tripIds[w.tripIds.length - 1];
+        } else {
+          delete w.tripId;
+          if (w.status === 'ADOPTED') w.status = 'OPEN';
+        }
+      }
       await delay();
     },
     async finishTrip(id, version) {
@@ -1220,27 +1189,33 @@ export function createMockClient(): ApiClient {
       const result: JoinTripResult = { trip, member, alreadyMember: false };
       return respond(result);
     },
-    async listWishes(familyId) {
-      const list = familyId ? state.wishes.filter((w) => w.familyId === familyId) : state.wishes;
+    async listWishes(familyId, tripId) {
+      let list = state.wishes;
+      if (familyId) {
+        list = list.filter((w) => w.familyId === familyId);
+      }
+      if (tripId) {
+        list = list.filter((w) => w.tripIds.includes(tripId));
+      }
       return respond(list);
     },
     /**
      * POST /wishes —— 提心愿（与后端 createWish 同口径）
-     * 新心愿默认 status=OPEN / votes=0 / 未投票；tags 不参与写入（服务端无该字段），
-     * 客户端只做展示兜底，不在 Mock 里凭空造标签。
+     * 新心愿默认 status=OPEN / votes=0 / 未投票；若指定 tripId 则直接关联并置为 ADOPTED。
      */
     async createWish(input) {
       const w: Wish = {
         id: nextId('wish'),
         familyId: input.familyId,
         ...(input.tripId !== undefined ? { tripId: input.tripId } : {}),
+        tripIds: input.tripId !== undefined ? [input.tripId] : [],
         title: input.title,
         ...(input.description !== undefined && input.description !== ''
           ? { note: input.description }
           : {}),
         votes: 0,
         votedByMe: false,
-        status: 'OPEN',
+        status: input.tripId !== undefined ? 'ADOPTED' : 'OPEN',
       };
       // 新提的排最前：用户可以立刻看到自己刚写的那条（列表按创建倒序更符合预期）
       state.wishes.unshift(w);
@@ -1253,6 +1228,94 @@ export function createMockClient(): ApiClient {
       w.votes += w.votedByMe ? 1 : -1;
       // 与真后端同契约：只回计票结果（http 适配层把 voteCount 映射成 votes）
       return respond({ votes: w.votes, votedByMe: w.votedByMe });
+    },
+    async toTripDraft(input: WishToTripInput): Promise<WishToTripResult> {
+      let picked = state.wishes.filter((w) => w.familyId === input.familyId);
+      if (input.wishIds && input.wishIds.length > 0) {
+        picked = picked.filter((w) => input.wishIds!.includes(w.id));
+        if (picked.length !== input.wishIds.length) {
+          throw new ApiError(404, '资源不存在');
+        }
+      } else {
+        picked = picked.filter((w) => w.status === 'OPEN');
+      }
+      if (picked.length === 0) {
+        throw new ApiError(400, '没有可转为出行的心愿');
+      }
+      const tripId = nextId('trip');
+      const title = input.title ?? (picked[0]?.title ? `${picked[0].title} 之旅` : '新出行');
+      const trip: Trip = {
+        id: tripId,
+        familyId: input.familyId,
+        title,
+        status: 'DRAFT',
+        startDate: input.startDate ?? null,
+        endDate: input.endDate ?? null,
+        timezone: input.timezone ?? 'Asia/Shanghai',
+        version: 0,
+        memberCount: 1,
+      };
+      state.trips.unshift(trip);
+      state.tripMembers.push({
+        id: nextId('tripMember'),
+        tripId,
+        userId: ME.id,
+        role: 'LEADER',
+        isExternal: false,
+        accessLevel: 'ACTIVE',
+        displayName: ME.nickname,
+        managedBy: null,
+        joinedAt: new Date().toISOString(),
+      });
+      const promotedWishIds: string[] = [];
+      for (const w of picked) {
+        if (w.status !== 'ARCHIVED') w.status = 'ADOPTED';
+        if (!w.tripIds.includes(tripId)) w.tripIds = [...w.tripIds, tripId];
+        w.tripId = tripId;
+        promotedWishIds.push(w.id);
+      }
+      return respond({ trip, promotedWishIds });
+    },
+    async updateWish(id: string, patch: WishUpdateInput): Promise<Wish> {
+      const w = state.wishes.find((x) => x.id === id);
+      if (!w) throw new ApiError(404, '心愿不存在');
+      if (patch.title !== undefined) w.title = patch.title;
+      if (patch.note !== undefined) w.note = patch.note;
+      if (patch.status !== undefined) w.status = patch.status;
+      if (patch.tripId !== undefined) {
+        if (patch.tripId === null) {
+          w.tripIds = [];
+          delete w.tripId;
+          if (patch.status === undefined && w.status === 'ADOPTED') w.status = 'OPEN';
+        } else {
+          if (!w.tripIds.includes(patch.tripId)) w.tripIds = [...w.tripIds, patch.tripId];
+          w.tripId = patch.tripId;
+          if (patch.status === undefined && w.status === 'OPEN') w.status = 'ADOPTED';
+        }
+      }
+      return respond(w);
+    },
+    async linkWishTrip(wishId: string, tripId: string): Promise<Wish> {
+      const w = state.wishes.find((x) => x.id === wishId);
+      if (!w) throw new ApiError(404, '心愿不存在');
+      const trip = state.trips.find((t) => t.id === tripId);
+      if (!trip || trip.familyId !== w.familyId) throw new ApiError(404, '资源不存在');
+      if (!w.tripIds.includes(tripId)) w.tripIds = [...w.tripIds, tripId];
+      w.tripId = tripId;
+      if (w.status === 'OPEN') w.status = 'ADOPTED';
+      return respond(w);
+    },
+    async unlinkWishTrip(wishId: string, tripId: string): Promise<Wish> {
+      const w = state.wishes.find((x) => x.id === wishId);
+      if (!w) throw new ApiError(404, '心愿不存在');
+      w.tripIds = w.tripIds.filter((tid) => tid !== tripId);
+      if (w.tripIds.length > 0) {
+        w.tripId = w.tripIds[w.tripIds.length - 1];
+      } else {
+        delete w.tripId;
+        if (w.status === 'ADOPTED') w.status = 'OPEN';
+      }
+      return respond(w);
     },
     // ---- itinerary ----
     async listItineraries(tripId) {

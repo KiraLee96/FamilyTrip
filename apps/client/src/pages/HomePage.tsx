@@ -35,10 +35,14 @@ import { PhotoCover } from '../components/PhotoCover';
 import { MONTH_LABELS, WISH_STATUS_TEXT, daysUntil, shortDate } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
 import { useSession } from '../hooks/useSession';
+import { useShareCard } from '../hooks/useShareCard';
 import { backendOutdatedHint, isBackendOutdated } from '../utils/constants';
 import { chooseTripForPhotos, pickAndUploadPhotos } from '../utils/upload';
 
 export function HomePage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const me = useSession();
   const [relogining, setRelogining] = useState(false);
 

@@ -13,9 +13,9 @@
  * 数据全部由 /trips /wishes 聚合得出，不额外依赖后端接口。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View, Input } from '@tarojs/components';
-import Taro from '@tarojs/taro';
+import Taro, { useDidShow } from '@tarojs/taro';
 import { Link } from '../nav/Link';
 
 import { ApiError, api } from '../api/index';
@@ -32,6 +32,7 @@ import {
   tripDays,
 } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
+import { useShareCard } from '../hooks/useShareCard';
 
 /** 年度备忘的本地存储 key（原型期不依赖后端；真后端可迁移为家庭备注字段） */
 const MEMO_KEY = 'family-trip-annual-memo';
@@ -71,6 +72,9 @@ function saveMemo(year: number, text: string): void {
 }
 
 export function PlanPage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const nowYear = new Date().getFullYear();
   const nowMonth = new Date().getMonth() + 1;
   const [year, setYear] = useState(nowYear);
@@ -89,6 +93,17 @@ export function PlanPage() {
     useCallback(() => api.listFamilies(), []),
     [],
   );
+
+  // 2026-11-19：每次切回规划页刷新行程与心愿，确保删除行程后内嵌心愿池实时同步
+  const mountedRef = useRef(false);
+  useDidShow(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    tripsQ.reload();
+    wishesQ.reload();
+  });
 
   // 年份候选：行程年份 ∪ {今年-1, 今年, 今年+1}
   const years = useMemo(() => {

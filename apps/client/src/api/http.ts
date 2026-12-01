@@ -51,6 +51,9 @@ import type {
   UpdateProfileInput,
   User,
   Wish,
+  WishToTripInput,
+  WishToTripResult,
+  WishUpdateInput,
 } from './types';
 
 const BASE = process.env.API_BASE_URL ?? 'http://127.0.0.1:34570/api';
@@ -136,16 +139,25 @@ export function installSessionRecoverer(fn: () => Promise<void>): void {
  * 失败不阻塞：闸门 reject 就照常发请求，让 401 走原来的重登兜底路径。
  *
  * 🔴 `gateBypass`：bootstrap 自身要发 `/auth/login`、`/auth/me`，
- *    这些请求若也去等闸门就会**自己等自己**（死锁）。bootstrap 期间置位跳过。
+ *    这些请求若也去等闸门就会**自己等自己**（死锁）。
+ *    但**只能按路径放行这两条**：全局置位会让 bootstrap 期间页面发出的
+ *    `/trips` 等请求也跳过闸门、带着未就绪的凭证裸奔 → 4010（2026-12-01 复现）。
  */
 let sessionGate: (() => Promise<void>) | undefined;
 let gateBypass = false;
+
+/** bootstrap 自身路径白名单：只有这些能在闸门期跳过，避免自等死锁 */
+const BOOTSTRAP_PATHS = new Set(['/auth/login', '/auth/me']);
+
+function shouldBypassGate(path: string): boolean {
+  return gateBypass && BOOTSTRAP_PATHS.has(path);
+}
 
 export function installSessionGate(fn: () => Promise<void>): void {
   sessionGate = fn;
 }
 
-/** 仅供 session.ts 在 bootstrap 前后调用：绕开闸门，避免自等死锁 */
+/** 仅供 session.ts 在 bootstrap 前后调用：放行 bootstrap 自身路径，避免自等死锁 */
 export function setGateBypass(v: boolean): void {
   gateBypass = v;
 }
@@ -335,14 +347,25 @@ function toWish(raw: Record<string, unknown>): Wish {
     DONE: 'ADOPTED',
     DROPPED: 'ARCHIVED',
   };
+  const legacyTripId = optString(raw['tripId']);
+  const rawTripIds = Array.isArray(raw['tripIds'])
+    ? (raw['tripIds'] as unknown[])
+        .map((v) => optString(v))
+        .filter((v): v is string => v !== undefined)
+    : legacyTripId !== undefined
+      ? [legacyTripId]
+      : [];
+  const tripIds = Array.from(new Set(rawTripIds));
+  const lastTripId = tripIds.length > 0 ? tripIds[tripIds.length - 1] : legacyTripId;
   return {
     id: asString(raw['id']),
-    ...(optString(raw['tripId']) !== undefined ? { tripId: optString(raw['tripId']) } : {}),
+    ...(lastTripId !== undefined ? { tripId: lastTripId } : {}),
+    tripIds,
     familyId: asString(raw['familyId']),
     title: asString(raw['title']),
     ...(optString(raw['description']) !== undefined ? { note: optString(raw['description']) } : {}),
     votes: asNumber(raw['voteCount']),
-    votedByMe: asBoolean(raw['myVoted']),
+    votedByMe: asBoolean(raw['votedByMe'] ?? raw['myVoted']),
     status: statusMap[asString(raw['status'])] ?? 'OPEN',
   };
 }
@@ -594,8 +617,9 @@ async function request<T>(
   // 不只在「没有 token」时等 —— 因为**过期 token** 更常见：请求会带着旧凭证出去，
   // 服务端回 4010 → 白触发一次重登，Console 照样红一条（用户每次冷启动都看到）。
   // 一律等待后，首个请求发出时凭证要么是新的、要么确实未登录，不再有中间态。
-  // bootstrap 自身的请求通过 gateBypass 跳过，避免自己等自己。
-  if (!gateBypass && sessionGate !== undefined) {
+  // bootstrap 自身路径（/auth/login、/auth/me）按白名单跳过，避免自己等自己；
+  // 页面同期发的 /trips 等请求仍在这里等待，绝不裸奔。
+  if (!shouldBypassGate(path) && sessionGate !== undefined) {
     await sessionGate().catch(() => undefined);
   }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -966,11 +990,12 @@ export function createHttpClient(): ApiClient {
       };
       return result;
     },
-    listWishes: async (familyId) => {
-      const rows = await requestList<Record<string, unknown>>(
-        'GET',
-        `/wishes${familyId ? `?familyId=${familyId}` : ''}`,
-      );
+    listWishes: async (familyId, tripId) => {
+      const params: string[] = [];
+      if (familyId) params.push(`familyId=${encodeURIComponent(familyId)}`);
+      if (tripId) params.push(`tripId=${encodeURIComponent(tripId)}`);
+      const qs = params.length > 0 ? `?${params.join('&')}` : '';
+      const rows = await requestList<Record<string, unknown>>('GET', `/wishes${qs}`);
       return rows.map(toWish);
     },
     createWish: async (input) => {
@@ -990,6 +1015,49 @@ export function createHttpClient(): ApiClient {
         { vote: true },
       );
       return { votes: asNumber(r.voteCount), votedByMe: asBoolean(r.votedByMe) };
+    },
+    toTripDraft: async (input: WishToTripInput): Promise<WishToTripResult> => {
+      const r = await request<{ trip: Record<string, unknown>; promotedWishIds?: string[] }>(
+        'POST',
+        '/wishes/to-trip-draft',
+        input,
+      );
+      return {
+        trip: toTrip(r.trip),
+        promotedWishIds: r.promotedWishIds ?? [],
+      };
+    },
+    updateWish: async (id: string, patch: WishUpdateInput): Promise<Wish> => {
+      const body: Record<string, unknown> = {};
+      if (patch.title !== undefined) body.title = patch.title;
+      if (patch.note !== undefined) body.description = patch.note;
+      if (patch.priority !== undefined) body.priority = patch.priority;
+      if (patch.tripId !== undefined) body.tripId = patch.tripId;
+      if (patch.status !== undefined) {
+        const statusMap: Record<Wish['status'], string> = {
+          OPEN: 'WANT',
+          ADOPTED: 'PLANNED',
+          ARCHIVED: 'DROPPED',
+        };
+        body.status = statusMap[patch.status];
+      }
+      const r = await request<{ wish: Record<string, unknown> }>('PATCH', `/wishes/${id}`, body);
+      return toWish(r.wish);
+    },
+    linkWishTrip: async (wishId: string, tripId: string): Promise<Wish> => {
+      const r = await request<{ wish: Record<string, unknown> }>(
+        'POST',
+        `/wishes/${wishId}/trips`,
+        { tripId },
+      );
+      return toWish(r.wish);
+    },
+    unlinkWishTrip: async (wishId: string, tripId: string): Promise<Wish> => {
+      const r = await request<{ wish: Record<string, unknown> }>(
+        'DELETE',
+        `/wishes/${wishId}/trips/${tripId}`,
+      );
+      return toWish(r.wish);
     },
     listItineraries: async (tripId) => {
       const rows = await requestList<Record<string, unknown>>(

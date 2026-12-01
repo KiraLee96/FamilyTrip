@@ -55,6 +55,9 @@ import type {
   UploadPurpose,
   User,
   Wish,
+  WishToTripInput,
+  WishToTripResult,
+  WishUpdateInput,
   WishVoteResult,
 } from './types';
 
@@ -222,7 +225,7 @@ export interface ApiClient {
 
   // ---- wish ----
   /** GET /wishes */
-  listWishes(familyId?: string): Promise<Wish[]>;
+  listWishes(familyId?: string, tripId?: string): Promise<Wish[]>;
   /**
    * POST /wishes —— 提一条心愿（全家投票用）。
    * 🆕 客户端新增方法：服务端 `createWishSchema` 与 POST 路由早已存在
@@ -246,6 +249,23 @@ export interface ApiClient {
    * 服务端返回 `{ wishId, voteCount, votedByMe }` —— 只回计票结果，不回整个 wish。
    */
   voteWish(id: string): Promise<WishVoteResult>;
+  /**
+   * POST /wishes/to-trip-draft —— 心愿转出行草稿。
+   * 把选中的心愿集合固化成一次 DRAFT 状态出行，心愿批量转 ADOPTED 并挂到该 tripId 上。
+   */
+  toTripDraft(input: WishToTripInput): Promise<WishToTripResult>;
+  /**
+   * PATCH /wishes/:id —— 更新心愿（改状态、说明等；tripId 字段仅作兼容）。
+   */
+  updateWish(id: string, patch: WishUpdateInput): Promise<Wish>;
+  /**
+   * POST /wishes/:id/trips —— 关联心愿到指定行程（多对多，幂等）。
+   */
+  linkWishTrip(wishId: string, tripId: string): Promise<Wish>;
+  /**
+   * DELETE /wishes/:id/trips/:tripId —— 解除心愿与指定行程的关联（幂等；无剩余关联且为已成行时退回待投票）。
+   */
+  unlinkWishTrip(wishId: string, tripId: string): Promise<Wish>;
 
   // ---- itinerary ----
   /** GET /itineraries */

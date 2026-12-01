@@ -121,36 +121,37 @@ export function TripManagePage() {
         </View>
       </View>
 
-      {ended ? (
-        /*
-         * 已结束：邀请位整体收起，换成「分享行程长图」。
-         * 不是把按钮置灰 —— 结束的行程让人看到邀请码本身就没有意义，
-         * 而且容易误发给别人一个「只能看归档」的加入入口。
-         */
-        <View className="card tm-block">
-          <View className="tm-block__head">
-            <Text className="tm-block__title">
-              <Icon name="share" size={15} /> 分享行程
-            </Text>
-            <Text className="tm-block__hint">行程已结束</Text>
-          </View>
-          <Text className="poster-entry__desc">
-            把这几天的安排生成一张长图，发给家人留存。已结束的行程不再提供邀请码，
-            也不能再加入新成员。
+      {/*
+       * 2026-11-19 需求变更：「无论行程是否完成，都可以分享长图」。
+       * 长图入口独立成块、常驻显示（含 DRAFT/PLANNED/ONGOING）；
+       * 邀请区块只在未结束时出现 —— 结束的行程不展示邀请码（2026-10-26 反馈第 4 条）。
+       * 两者并存：未结束的行程既能邀请同行、也能分享计划长图。
+       */}
+      <View className="card tm-block">
+        <View className="tm-block__head">
+          <Text className="tm-block__title">
+            <Icon name="share" size={15} /> 分享行程
           </Text>
-          <View className="btn poster-entry__btn" onClick={() => setPosterOpen(true)}>
-            <Icon name="share" size={14} />
-            生成行程长图
-          </View>
+          <Text className="tm-block__hint">{ended ? '行程已结束' : '行程进行中'}</Text>
         </View>
-      ) : (
+        <Text className="poster-entry__desc">
+          把行程安排生成一张长图，发给家人留存或分享计划。
+          {ended ? '已结束的行程不再提供邀请码，也不能再加入新成员。' : ''}
+        </Text>
+        <View className="btn poster-entry__btn" onClick={() => setPosterOpen(true)}>
+          <Icon name="share" size={14} />
+          生成行程长图
+        </View>
+      </View>
+
+      {!ended ? (
         <InviteSection
           tripId={tripId}
           tripTitle={trip.title}
           shareRef={shareRef}
           onApplied={detail.reload}
         />
-      )}
+      ) : null}
 
       <MembersSection members={members} myRole={d.myRole} ended={ended} onChanged={detail.reload} />
 

@@ -28,8 +28,12 @@ import { useAsync } from '../hooks/useAsync';
 import { photoWriteHint, backendOutdatedHint, isBackendOutdated } from '../utils/constants';
 import { previewPhotos } from '../utils/preview';
 import { chooseTripForPhotos, pickAndUploadPhotos } from '../utils/upload';
+import { useShareCard } from '../hooks/useShareCard';
 
 export function MemoryPage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const [busy, setBusy] = useState(false);
 
   const memoriesQ = useAsync(

@@ -10,9 +10,9 @@
  *   只是客户端一直没接）。
  */
 
-import { useCallback, useState } from 'react';
-import { Input, Text, Textarea, View } from '@tarojs/components';
-import Taro from '@tarojs/taro';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { Input, Picker, Text, Textarea, View } from '@tarojs/components';
+import Taro, { useDidShow } from '@tarojs/taro';
 
 import { api } from '../api/index';
 import { ensureFamily } from '../api/family';
@@ -22,8 +22,13 @@ import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { NoFamilyHint, SectionTitle } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
+import { useShareCard } from '../hooks/useShareCard';
+import { navigate } from '../nav';
 
 export function WishPoolPage() {
+  // 顶层注册页面级转发（早退分支之前）—— 否则微信里右上角转发菜单是灰的
+  useShareCard();
+
   const [familyId, setFamilyId] = useState<string | undefined>(undefined);
   const q = useAsync(
     useCallback(() => api.listWishes(familyId), [familyId]),
@@ -37,12 +42,47 @@ export function WishPoolPage() {
     [],
   );
 
+  // 获取行程列表供提心愿抽屉选择关联 & 映射已关联行程标题
+  const tripsQ = useAsync(
+    useCallback(() => api.listTrips(), []),
+    [],
+  );
+
+  // 2026-11-19：每次回到心愿池页重新拉取（例如在行程页删除行程后返回，同步心愿状态与关联标签）
+  const mountedRef = useRef(false);
+  useDidShow(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    setLocal({});
+    q.reload();
+    tripsQ.reload();
+  });
+
+  const tripTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tripsQ.data ?? []) {
+      map.set(t.id, t.title);
+    }
+    return map;
+  }, [tripsQ.data]);
+
   // ─── 提心愿抽屉的状态 ───
   const [wishOpen, setWishOpen] = useState(false);
   const [wishTitle, setWishTitle] = useState('');
   const [wishNote, setWishNote] = useState('');
+  const [wishTripId, setWishTripId] = useState<string>('');
   const [wishBusy, setWishBusy] = useState(false);
   const [wishErr, setWishErr] = useState('');
+
+  const tripOptions = useMemo(() => {
+    const list = tripsQ.data ?? [];
+    return [
+      { label: '不关联行程', value: '' },
+      ...list.map((t) => ({ label: t.title, value: t.id })),
+    ];
+  }, [tripsQ.data]);
 
   /**
    * 投票。
@@ -69,6 +109,7 @@ export function WishPoolPage() {
   const resetWishForm = (): void => {
     setWishTitle('');
     setWishNote('');
+    setWishTripId('');
     setWishErr('');
   };
 
@@ -100,6 +141,7 @@ export function WishPoolPage() {
         familyId: target,
         title: name,
         ...(wishNote.trim() !== '' ? { description: wishNote.trim() } : {}),
+        ...(wishTripId ? { tripId: wishTripId } : {}),
       });
       setWishOpen(false);
       resetWishForm();
@@ -113,12 +155,35 @@ export function WishPoolPage() {
     }
   };
 
+  const onPromoteToTrip = async (wish: Wish) => {
+    const target = wish.familyId || familyId || families.data?.[0]?.id;
+    if (!target) {
+      void Taro.showToast({ title: '无法获取家庭信息', icon: 'none' });
+      return;
+    }
+    try {
+      const res = await api.toTripDraft({
+        familyId: target,
+        wishIds: [wish.id],
+        title: `${wish.title} 之旅`,
+      });
+      void Taro.showToast({ title: '已转为行程草稿', icon: 'success' });
+      navigate(`/trips/${res.trip.id}`);
+    } catch (e: unknown) {
+      void Taro.showToast({
+        title: e instanceof Error ? e.message : '转行程失败',
+        icon: 'none',
+      });
+    }
+  };
+
   if (q.loading || families.loading) return <Loading />;
   if (q.error) return <ErrorBox message={q.error} onRetry={q.reload} />;
 
   const list = (q.data ?? []).map((w) => local[w.id] ?? w);
   const open = list.filter((w) => w.status === 'OPEN').sort((a, b) => b.votes - a.votes);
   const adopted = list.filter((w) => w.status === 'ADOPTED');
+  const topWish = open[0];
 
   return (
     <PageLayout title="心愿池" sub="全家投票，票高的先安排">
@@ -149,7 +214,13 @@ export function WishPoolPage() {
           <SectionTitle icon="check">已成行</SectionTitle>
           <View className="card card--flush">
             {adopted.map((w) => (
-              <WishRow key={w.id} wish={w} onVote={(x) => void onVote(x)} />
+              <WishRow
+                key={w.id}
+                wish={w}
+                tripTitleMap={tripTitleMap}
+                onVote={(x) => void onVote(x)}
+                onPromote={(x) => void onPromoteToTrip(x)}
+              />
             ))}
           </View>
         </>
@@ -161,14 +232,33 @@ export function WishPoolPage() {
       ) : (
         <View className="card card--flush">
           {open.map((w) => (
-            <WishRow key={w.id} wish={w} onVote={(x) => void onVote(x)} />
+            <WishRow
+              key={w.id}
+              wish={w}
+              tripTitleMap={tripTitleMap}
+              onVote={(x) => void onVote(x)}
+              onPromote={(x) => void onPromoteToTrip(x)}
+            />
           ))}
         </View>
       )}
 
-      <Text className="muted" style={{ textAlign: 'center', marginTop: 14 }}>
-        票数最高的一条，可以直接转成行程草稿
-      </Text>
+      {topWish ? (
+        <View style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+          <View
+            className="btn btn--ghost"
+            style={{ fontSize: 13, padding: '6px 14px', borderRadius: 16 }}
+            onClick={() => void onPromoteToTrip(topWish)}
+          >
+            <Icon name="route" size={14} />
+            <Text style={{ marginLeft: 4 }}>将票数最高（{topWish.title}）直接转为行程草稿 ›</Text>
+          </View>
+        </View>
+      ) : (
+        <Text className="muted" style={{ textAlign: 'center', marginTop: 14 }}>
+          票数最高的一条，可以直接转成行程草稿
+        </Text>
+      )}
 
       {wishOpen && (
         <View className="sheet-root">
@@ -203,6 +293,29 @@ export function WishPoolPage() {
               />
             </View>
 
+            <View className="field">
+              <Text className="field__label">关联行程（选填）</Text>
+              <Picker
+                mode="selector"
+                range={tripOptions.map((o) => o.label)}
+                value={Math.max(
+                  0,
+                  tripOptions.findIndex((o) => o.value === wishTripId),
+                )}
+                onChange={(e) => {
+                  const idx = Number(e.detail.value);
+                  setWishTripId(tripOptions[idx]?.value ?? '');
+                }}
+              >
+                <View className="input row-between" style={{ alignItems: 'center' }}>
+                  <Text>
+                    {tripOptions.find((o) => o.value === wishTripId)?.label ?? '不关联行程'}
+                  </Text>
+                  <Icon name="chevron-right" size={14} />
+                </View>
+              </Picker>
+            </View>
+
             {wishErr ? <Text className="form-error">{wishErr}</Text> : null}
 
             <View className="sheet__ops">
@@ -223,7 +336,22 @@ export function WishPoolPage() {
   );
 }
 
-function WishRow({ wish, onVote }: { wish: Wish; onVote: (wish: Wish) => void }) {
+function WishRow({
+  wish,
+  tripTitleMap,
+  onVote,
+  onPromote,
+}: {
+  wish: Wish;
+  tripTitleMap: Map<string, string>;
+  onVote: (wish: Wish) => void;
+  onPromote?: (wish: Wish) => void;
+}) {
+  // 仅渲染在当前有效行程列表里存在的关联（已删行程不显示）
+  const linkedTrips = (wish.tripIds ?? [])
+    .map((tid) => ({ id: tid, title: tripTitleMap.get(tid) }))
+    .filter((item): item is { id: string; title: string } => item.title !== undefined);
+
   return (
     <View className="wish">
       <View className="wish__body">
@@ -235,6 +363,28 @@ function WishRow({ wish, onVote }: { wish: Wish; onVote: (wish: Wish) => void })
             </Text>
           )}
         </View>
+        {linkedTrips.length > 0 && (
+          <View
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              gap: 6,
+              marginTop: 4,
+            }}
+          >
+            {linkedTrips.map((lt) => (
+              <Text
+                key={lt.id}
+                className="tag"
+                style={{ background: '#e8f0fe', color: '#1967d2', cursor: 'pointer' }}
+                onClick={() => navigate(`/trips/${lt.id}`)}
+              >
+                {lt.title} ›
+              </Text>
+            ))}
+          </View>
+        )}
         {wish.note && <Text className="wish__note">{wish.note}</Text>}
         {(wish.tags ?? []).length > 0 && (
           <View className="wish__tags">
@@ -243,6 +393,24 @@ function WishRow({ wish, onVote }: { wish: Wish; onVote: (wish: Wish) => void })
                 {t}
               </Text>
             ))}
+          </View>
+        )}
+        {onPromote && wish.status !== 'ARCHIVED' && (
+          <View style={{ marginTop: 6 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                color: '#1e5b45',
+                padding: '2px 8px',
+                borderRadius: 4,
+                border: '1px solid #1e5b45',
+                display: 'inline-flex',
+                alignItems: 'center',
+              }}
+              onClick={() => onPromote(wish)}
+            >
+              {wish.status === 'ADOPTED' ? '再安排行程 ›' : '去安排行程 ›'}
+            </Text>
           </View>
         )}
       </View>
