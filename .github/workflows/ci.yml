@@ -27,7 +27,9 @@ jobs:
       - name: 配置 Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # pnpm 11 需要 Node 22+（Node 20 上 pnpm install 直接 ERR_UNKNOWN_BUILTIN_MODULE），
+          # 这里与本地开发环境对齐到 24 系。
+          node-version: 24
           cache: pnpm
 
       - name: 安装依赖
