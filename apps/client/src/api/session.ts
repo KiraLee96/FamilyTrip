@@ -94,7 +94,7 @@ function clearSession(): void {
 let booting: Promise<void> | undefined;
 
 /**
- * 启动时调用一次（App.tsx useLaunch）。
+ * 启动时调用一次（app.tsx useLaunch）。
  * 并发调用复用同一个 Promise；失败不抛——界面按「未登录」降级展示。
  */
 export function bootstrapSession(): Promise<void> {
@@ -111,7 +111,7 @@ export function bootstrapSession(): Promise<void> {
  * token，请求裸奔 → 服务端 4010 → 白触发一次重登，Console 每次冷启动红一条。
  *
  * 这里在**模块装载时**注入（而不是等 bootstrapSession 被调）：
- * App.tsx 的 useLaunch 与页面 effect 谁先跑没有保证，闸门必须先就位。
+ * app.tsx 的 useLaunch 与页面 effect 谁先跑没有保证，闸门必须先就位。
  * 没有 token 时由闸门顺手拉起 bootstrap —— 第一个请求就会触发登录，而不是裸奔。
  */
 installSessionGate(() => {
