@@ -7,7 +7,7 @@
  *   ① 数据驱动                —— `options.driver` 显式注入；缺省用内存实现
  *   ② createChainDeps          —— 8 段链所需 7 个函数
  *   ③ createDomainContext      —— 域级读 / 写 / 软删句柄
- *   ④ 各 create<Domain>()      —— 14 个域的 routes + service
+ *   ④ 各 create<Domain>()      —— 15 个域的 routes + service
  *   ⑤ createDispatcher(routes) —— 汇总所有路由
  *
  * ⚠️ `buildApp` 是**纯同步装配函数**，不做 I/O。生产入口
@@ -56,6 +56,7 @@ import { createNotifyDomain } from './domains/notify/notify.controller.js';
 import { createMediaDomain } from './domains/media/media.controller.js';
 import { createFxDomain } from './domains/fx/fx.controller.js';
 import { createMemoryDomain } from './domains/memory/memory.controller.js';
+import { createAnalyticsDomain } from './domains/analytics/analytics.controller.js';
 import { createHash } from 'node:crypto';
 import { InMemoryIdempotencyStore } from './common/idempotency/idempotency.js';
 import { resolveMediaStorage, type ResolvedMediaStorage } from './common/object-storage/index.js';
@@ -290,7 +291,7 @@ export function buildApp(options: BuildAppOptions = {}): BuiltApp {
     ...(options.now !== undefined ? { now: options.now } : {}),
   };
 
-  // ⑦ 14 个域
+  // ⑦ 15 个域（含 D-2026-11-19-01 P2-2 新增的 analytics 埋点域）
   const authDomain = createAuthDomain({
     ...common,
     wechat: options.wechat ?? registeredWechat ?? stubWechat(),
@@ -362,6 +363,7 @@ export function buildApp(options: BuildAppOptions = {}): BuiltApp {
     ...(fxSource !== undefined ? { source: fxSource } : {}),
   });
   const memoryDomain = createMemoryDomain(common);
+  const analyticsDomain = createAnalyticsDomain(common);
 
   // ⑧ 汇总路由
   const routes: RouteSpec<never, unknown>[] = [
@@ -381,6 +383,7 @@ export function buildApp(options: BuildAppOptions = {}): BuiltApp {
     ...mediaDomain.routes,
     ...fxDomain.routes,
     ...memoryDomain.routes,
+    ...analyticsDomain.routes,
   ];
 
   assertNoDuplicateRoutes(routes);
@@ -412,6 +415,7 @@ export function buildApp(options: BuildAppOptions = {}): BuiltApp {
       media: mediaDomain.service,
       fx: fxDomain.service,
       memory: memoryDomain.service,
+      analytics: analyticsDomain.service,
       cryptoFor,
     },
     mediaStorage,

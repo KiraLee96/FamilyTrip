@@ -16,8 +16,10 @@
  *   「心愿已 PLANNED 但没有对应出行」的悬空引用。
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { AppError, ErrorCode } from '../../common/errors/error-code.js';
-import type { Row } from '../../common/db/table-client.js';
+import type { Row, TableDriver } from '../../common/db/table-client.js';
 import { stringCell } from '../../common/db/row-key.js';
 import type { DomainContext, TxHandle } from '../domain-context.js';
 import { serializeRow } from '../domain-context.js';
@@ -39,15 +41,21 @@ export class WishService {
   }
 
   /** 创建心愿 */
-  async create(userId: bigint, input: {
-    familyId: bigint;
-    tripId?: bigint;
-    title: string;
-    description?: string;
-    priority: number;
-  }): Promise<Record<string, unknown>> {
+  async create(
+    userId: bigint,
+    input: {
+      familyId: bigint;
+      tripId?: bigint;
+      title: string;
+      description?: string;
+      priority: number;
+    },
+  ): Promise<Record<string, unknown>> {
     return this.o.ctx.tx(async (tx) => {
       await this.assertFamilyMember(tx, input.familyId, userId);
+      if (input.tripId !== undefined) {
+        await this.assertTripInFamily(tx.db, input.tripId, input.familyId);
+      }
       const now = await tx.db.dbNow();
 
       const id = tx.write.nextId();
@@ -58,7 +66,7 @@ export class WishService {
         createdBy: userId,
         title: input.title,
         description: input.description ?? null,
-        status: 'WANT',
+        status: input.tripId !== undefined ? 'PLANNED' : 'WANT',
         voteCount: 0,
         voteCountSyncedAt: now,
         priority: input.priority,
@@ -67,36 +75,88 @@ export class WishService {
         deletedAt: null,
       });
 
+      if (input.tripId !== undefined) {
+        await tx.db.insert('wishTrip', {
+          id: tx.write.nextId(),
+          wishId: id,
+          tripId: input.tripId,
+          createdBy: userId,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+          deletedToken: '',
+        });
+      }
+
       await this.change(tx, 'wish', id, input.familyId, input.tripId ?? null, 'INSERT', now);
 
       const row = await tx.db.findUnique('wish', { id });
-      return serializeRow(row ?? {}, WISH_BIGINT_FIELDS);
+      return {
+        ...serializeRow(row ?? {}, WISH_BIGINT_FIELDS),
+        tripIds: input.tripId !== undefined ? [input.tripId.toString()] : [],
+      };
     });
   }
 
   /** 心愿列表（家庭维度） */
-  async list(userId: bigint, q: {
-    familyId?: bigint;
-    tripId?: bigint;
-    status?: string;
-    unplannedOnly?: boolean;
-    page?: unknown;
-    pageSize?: unknown;
-  }): Promise<{ items: { votedByMe: boolean; }[]; meta: Record<string, unknown>; }> {
+  async list(
+    userId: bigint,
+    q: {
+      familyId?: bigint;
+      tripId?: bigint;
+      status?: string;
+      unplannedOnly?: boolean;
+      page?: unknown;
+      pageSize?: unknown;
+    },
+  ): Promise<{
+    items: (Record<string, unknown> & { votedByMe: boolean; tripIds: string[] })[];
+    meta: Record<string, unknown>;
+  }> {
     const page = normalizePageQuery(q.page, q.pageSize);
 
     // 先确定「我可见的家庭范围」
     const myFamilies = await this.visibleFamilyIds(userId);
-    const familyIds = q.familyId !== undefined ? [...myFamilies].filter((f) => f === q.familyId) : [...myFamilies];
+    const familyIds =
+      q.familyId !== undefined ? [...myFamilies].filter((f) => f === q.familyId) : [...myFamilies];
     if (q.familyId !== undefined && familyIds.length === 0) {
       throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
     }
 
     const all = await this.o.ctx.read.findMany('wish', { where: { deletedAt: null } });
     let rows = all.filter((w) => familyIds.some((f) => f === w['familyId']));
-    if (q.tripId !== undefined) rows = rows.filter((w) => w['tripId'] === q.tripId);
+
+    // 预加载有效关联（wish_trip 未删 且 对应 trip 未删）
+    const activeTrips = await this.o.ctx.read.findMany('trip', { where: { deletedAt: null } });
+    const activeTripSet = new Set<bigint>(activeTrips.map((t) => t['id'] as bigint));
+    const allLinks = await this.o.ctx.read.findMany('wishTrip', { where: { deletedAt: null } });
+    const linksByWish = new Map<bigint, bigint[]>();
+    const sortedLinks = [...allLinks].sort(
+      (a, b) => timeOf(a['createdAt']) - timeOf(b['createdAt']),
+    );
+    for (const l of sortedLinks) {
+      const wid = l['wishId'] as bigint;
+      const tid = l['tripId'] as bigint;
+      if (!activeTripSet.has(tid)) continue;
+      const arr = linksByWish.get(wid) ?? [];
+      if (!arr.includes(tid)) arr.push(tid);
+      linksByWish.set(wid, arr);
+    }
+
+    const effectiveTripIdsOf = (w: Row): bigint[] => {
+      const wid = w['id'] as bigint;
+      const linked = linksByWish.get(wid);
+      if (linked && linked.length > 0) return linked;
+      // 兼容尚未回填的旧测试夹具：若 wish.tripId 指向有效行程，兜底返回
+      const legacy = w['tripId'] as bigint | null | undefined;
+      if (legacy !== null && legacy !== undefined && activeTripSet.has(legacy)) return [legacy];
+      return [];
+    };
+
+    if (q.tripId !== undefined)
+      rows = rows.filter((w) => effectiveTripIdsOf(w).includes(q.tripId!));
     if (q.status !== undefined) rows = rows.filter((w) => w['status'] === q.status);
-    if (q.unplannedOnly === true) rows = rows.filter((w) => w['tripId'] === null || w['tripId'] === undefined);
+    if (q.unplannedOnly === true) rows = rows.filter((w) => effectiveTripIdsOf(w).length === 0);
 
     // 排序：优先级降序 → 创建时间升序
     rows = [...rows].sort((a, b) => {
@@ -108,25 +168,44 @@ export class WishService {
     const votes = await this.o.ctx.read.findMany('wishVote', { where: { deletedAt: null } });
     const slice = rows.slice(page.skip, page.skip + page.take);
 
-    const items = slice.map((w) => ({
-      ...serializeRow(w, WISH_BIGINT_FIELDS),
-      /** 当前用户是否已投票 —— 客户端高亮用 */
-      votedByMe: votes.some((v) => v['wishId'] === w['id'] && v['userId'] === userId),
-    }));
+    const items = slice.map((w) => {
+      const tids = effectiveTripIdsOf(w).map((id) => id.toString());
+      const serialized = serializeRow(w, WISH_BIGINT_FIELDS);
+      return {
+        ...serialized,
+        tripId: tids.length > 0 ? tids[tids.length - 1] : null,
+        tripIds: tids,
+        /** 当前用户是否已投票 —— 客户端高亮用 */
+        votedByMe: votes.some((v) => v['wishId'] === w['id'] && v['userId'] === userId),
+      };
+    });
 
     return { items, meta: buildPageMeta(page, rows.length) as unknown as Record<string, unknown> };
   }
 
   /** 心愿详情 */
-  async detail(userId: bigint, wishId: bigint): Promise<{ wish: { votedByMe: boolean; }; voteCount: number; }> {
+  async detail(
+    userId: bigint,
+    wishId: bigint,
+  ): Promise<{
+    wish: Record<string, unknown> & { votedByMe: boolean; tripIds: string[] };
+    voteCount: number;
+  }> {
     const w = await this.o.ctx.read.findUnique('wish', { id: wishId, deletedAt: null });
     if (!w) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
     await this.assertFamilyMember(this.o.ctx, w['familyId'] as bigint, userId);
 
-    const votes = await this.o.ctx.read.findMany('wishVote', { where: { wishId, deletedAt: null } });
+    const votes = await this.o.ctx.read.findMany('wishVote', {
+      where: { wishId, deletedAt: null },
+    });
+    const tripIds = (await this.activeTripIdsOf(this.o.ctx.read, wishId, w)).map((id) =>
+      id.toString(),
+    );
     return {
       wish: {
         ...serializeRow(w, WISH_BIGINT_FIELDS),
+        tripId: tripIds.length > 0 ? tripIds[tripIds.length - 1] : null,
+        tripIds,
         votedByMe: votes.some((v) => v['userId'] === userId),
       },
       voteCount: votes.length,
@@ -134,13 +213,17 @@ export class WishService {
   }
 
   /** 更新心愿 */
-  async update(userId: bigint, wishId: bigint, patch: {
-    title?: string;
-    description?: string | null;
-    status?: string;
-    priority?: number;
-    tripId?: string | null;
-  }): Promise<Record<string, unknown>> {
+  async update(
+    userId: bigint,
+    wishId: bigint,
+    patch: {
+      title?: string;
+      description?: string | null;
+      status?: string;
+      priority?: number;
+      tripId?: string | null;
+    },
+  ): Promise<Record<string, unknown>> {
     return this.o.ctx.tx(async (tx) => {
       const w = await tx.db.findUnique('wish', { id: wishId, deletedAt: null });
       if (!w) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
@@ -153,13 +236,151 @@ export class WishService {
       if (patch.description !== undefined) data['description'] = patch.description;
       if (patch.status !== undefined) data['status'] = patch.status;
       if (patch.priority !== undefined) data['priority'] = patch.priority;
-      if (patch.tripId !== undefined) data['tripId'] = patch.tripId === null ? null : BigInt(patch.tripId);
+
+      if (patch.tripId !== undefined) {
+        if (patch.tripId === null) {
+          // 兼容旧接口：tripId: null 等价于解除全部行程关联
+          const links = await tx.db.findMany('wishTrip', { where: { wishId, deletedAt: null } });
+          for (const l of links) {
+            await tx.db.update(
+              'wishTrip',
+              { id: l['id'] },
+              {
+                deletedAt: now,
+                deletedToken: randomUUID(),
+                updatedAt: now,
+              },
+            );
+          }
+          data['tripId'] = null;
+          if (patch.status === undefined && w['status'] === 'PLANNED') {
+            data['status'] = 'WANT';
+          }
+        } else {
+          const targetTripId = BigInt(patch.tripId);
+          await this.assertTripInFamily(tx.db, targetTripId, familyId);
+          await this.ensureWishTripLink(tx, wishId, targetTripId, userId, now);
+          data['tripId'] = targetTripId;
+          if (patch.status === undefined && w['status'] === 'WANT') {
+            data['status'] = 'PLANNED';
+          }
+        }
+      }
 
       await tx.db.update('wish', { id: wishId }, data);
-      await this.change(tx, 'wish', wishId, familyId, (w['tripId'] as bigint | null) ?? null, 'UPDATE', now);
+      await this.change(
+        tx,
+        'wish',
+        wishId,
+        familyId,
+        (data['tripId'] as bigint | null | undefined) ?? (w['tripId'] as bigint | null) ?? null,
+        'UPDATE',
+        now,
+      );
 
       const row = await tx.db.findUnique('wish', { id: wishId });
-      return serializeRow(row ?? {}, WISH_BIGINT_FIELDS);
+      const tripIds = (await this.activeTripIdsOf(tx.db, wishId, row ?? w)).map((id) =>
+        id.toString(),
+      );
+      return {
+        ...serializeRow(row ?? {}, WISH_BIGINT_FIELDS),
+        tripId: tripIds.length > 0 ? tripIds[tripIds.length - 1] : null,
+        tripIds,
+      };
+    });
+  }
+
+  /**
+   * 关联心愿到指定行程（多对多，幂等）。
+   * 校验目标行程存在、未删且与心愿同家庭；若心愿状态为 WANT 则置为 PLANNED。
+   */
+  async linkTrip(userId: bigint, wishId: bigint, tripId: bigint): Promise<Record<string, unknown>> {
+    return this.o.ctx.tx(async (tx) => {
+      const w = await tx.db.findUnique('wish', { id: wishId, deletedAt: null });
+      if (!w) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
+      const familyId = w['familyId'] as bigint;
+      await this.assertFamilyMember(tx, familyId, userId);
+      await this.assertTripInFamily(tx.db, tripId, familyId);
+
+      const now = await tx.db.dbNow();
+      await this.ensureWishTripLink(tx, wishId, tripId, userId, now);
+
+      const data: Row = { tripId, updatedAt: now };
+      if (w['status'] === 'WANT') data['status'] = 'PLANNED';
+      await tx.db.update('wish', { id: wishId }, data);
+      await this.change(tx, 'wish', wishId, familyId, tripId, 'UPDATE', now);
+
+      const row = await tx.db.findUnique('wish', { id: wishId });
+      const tripIds = (await this.activeTripIdsOf(tx.db, wishId, row ?? w)).map((id) =>
+        id.toString(),
+      );
+      return {
+        ...serializeRow(row ?? {}, WISH_BIGINT_FIELDS),
+        tripId: tripIds.length > 0 ? tripIds[tripIds.length - 1] : null,
+        tripIds,
+      };
+    });
+  }
+
+  /**
+   * 解除心愿与指定行程的关联（多对多，幂等）。
+   * 若解除后心愿不再关联任何有效行程且状态为 PLANNED，自动退回 WANT；
+   * DONE / DROPPED 状态保持不变。
+   */
+  async unlinkTrip(
+    userId: bigint,
+    wishId: bigint,
+    tripId: bigint,
+  ): Promise<Record<string, unknown>> {
+    return this.o.ctx.tx(async (tx) => {
+      const w = await tx.db.findUnique('wish', { id: wishId, deletedAt: null });
+      if (!w) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
+      const familyId = w['familyId'] as bigint;
+      await this.assertFamilyMember(tx, familyId, userId);
+
+      const now = await tx.db.dbNow();
+      const existing = await tx.db.findMany('wishTrip', {
+        where: { wishId, tripId, deletedAt: null },
+      });
+      for (const l of existing) {
+        await tx.db.update(
+          'wishTrip',
+          { id: l['id'] },
+          {
+            deletedAt: now,
+            deletedToken: randomUUID(),
+            updatedAt: now,
+          },
+        );
+      }
+
+      // 计算剩余有效关联（若旧数据只有 wish.tripId 而无 wishTrip 行，解绑目标恰好匹配时也要排除）
+      const remaining = await this.activeTripIdsOf(tx.db, wishId, {
+        ...w,
+        tripId: w['tripId'] === tripId ? null : w['tripId'],
+      });
+      const nextTripId = remaining.length > 0 ? remaining[remaining.length - 1]! : null;
+      const nextStatus =
+        remaining.length === 0 && w['status'] === 'PLANNED' ? 'WANT' : (w['status'] as string);
+
+      await tx.db.update(
+        'wish',
+        { id: wishId },
+        {
+          tripId: nextTripId,
+          status: nextStatus,
+          updatedAt: now,
+        },
+      );
+      await this.change(tx, 'wish', wishId, familyId, nextTripId, 'UPDATE', now);
+
+      const row = await tx.db.findUnique('wish', { id: wishId });
+      const tripIds = remaining.map((id) => id.toString());
+      return {
+        ...serializeRow(row ?? {}, WISH_BIGINT_FIELDS),
+        tripId: tripIds.length > 0 ? tripIds[tripIds.length - 1] : null,
+        tripIds,
+      };
     });
   }
 
@@ -180,8 +401,29 @@ export class WishService {
       for (const v of votes) {
         await tx.db.update('wishVote', { id: v['id'] }, { deletedAt: now });
       }
+      // 连带软删心愿 ↔ 行程关联
+      const links = await tx.db.findMany('wishTrip', { where: { wishId, deletedAt: null } });
+      for (const l of links) {
+        await tx.db.update(
+          'wishTrip',
+          { id: l['id'] },
+          {
+            deletedAt: now,
+            deletedToken: randomUUID(),
+            updatedAt: now,
+          },
+        );
+      }
 
-      await this.change(tx, 'wish', wishId, familyId, (w['tripId'] as bigint | null) ?? null, 'DELETE', now);
+      await this.change(
+        tx,
+        'wish',
+        wishId,
+        familyId,
+        (w['tripId'] as bigint | null) ?? null,
+        'DELETE',
+        now,
+      );
       return now;
     });
   }
@@ -197,7 +439,11 @@ export class WishService {
    *
    * 计数回写：事务内重新 COUNT，避免「读改写」竞态丢更新。
    */
-  async vote(userId: bigint, wishId: bigint, on: boolean): Promise<{ wishId: string; voteCount: number; votedByMe: boolean; }> {
+  async vote(
+    userId: bigint,
+    wishId: bigint,
+    on: boolean,
+  ): Promise<{ wishId: string; voteCount: number; votedByMe: boolean }> {
     return this.o.ctx.tx(async (tx) => {
       const w = await tx.db.findUnique('wish', { id: wishId, deletedAt: null });
       if (!w) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
@@ -222,9 +468,21 @@ export class WishService {
 
       // 以明细为准重新计数（物化视图回写）
       const count = await this.countVotes(tx, wishId);
-      await tx.db.update('wish', { id: wishId }, { voteCount: count, voteCountSyncedAt: now, updatedAt: now });
+      await tx.db.update(
+        'wish',
+        { id: wishId },
+        { voteCount: count, voteCountSyncedAt: now, updatedAt: now },
+      );
 
-      await this.change(tx, 'wish', wishId, familyId, (w['tripId'] as bigint | null) ?? null, 'UPDATE', now);
+      await this.change(
+        tx,
+        'wish',
+        wishId,
+        familyId,
+        (w['tripId'] as bigint | null) ?? null,
+        'UPDATE',
+        now,
+      );
 
       return { wishId: wishId.toString(), voteCount: count, votedByMe: on };
     });
@@ -238,14 +496,17 @@ export class WishService {
    *   2. 把选中心愿 status → PLANNED 且 tripId → 新 trip
    *   3. 建 trip_member（创建者 = LEADER + ACTIVE）
    */
-  async toTripDraft(userId: bigint, input: {
-    familyId: bigint;
-    wishIds?: bigint[];
-    title?: string;
-    startDate?: string;
-    endDate?: string;
-    timezone?: string;
-  }): Promise<{ trip: Record<string, unknown>; promotedWishIds: string[]; }> {
+  async toTripDraft(
+    userId: bigint,
+    input: {
+      familyId: bigint;
+      wishIds?: bigint[];
+      title?: string;
+      startDate?: string;
+      endDate?: string;
+      timezone?: string;
+    },
+  ): Promise<{ trip: Record<string, unknown>; promotedWishIds: string[] }> {
     return this.o.ctx.tx(async (tx) => {
       await this.assertFamilyMember(tx, input.familyId, userId);
       const now = await tx.db.dbNow();
@@ -286,10 +547,14 @@ export class WishService {
         deletedAt: null,
       });
 
-      // 2. 心愿批量转 PLANNED 并挂到新出行
+      // 2. 心愿批量写入 wish_trip 关联，并同步 wish.tripId / 状态（DONE/DROPPED 保持不变）
       for (const w of picked) {
-        await tx.db.update('wish', { id: w['id'] }, { status: 'PLANNED', tripId, updatedAt: now });
-        await this.change(tx, 'wish', w['id'] as bigint, input.familyId, tripId, 'UPDATE', now);
+        const wid = w['id'] as bigint;
+        await this.ensureWishTripLink(tx, wid, tripId, userId, now);
+        const curStatus = w['status'] as string;
+        const nextStatus = curStatus === 'DONE' || curStatus === 'DROPPED' ? curStatus : 'PLANNED';
+        await tx.db.update('wish', { id: wid }, { status: nextStatus, tripId, updatedAt: now });
+        await this.change(tx, 'wish', wid, input.familyId, tripId, 'UPDATE', now);
       }
 
       // 3. 创建者作为 LEADER 成员
@@ -332,30 +597,99 @@ export class WishService {
 
   // ── 内部 ────────────────────────────────────────────────
 
+  /** 校验目标行程存在、未删且属于指定家庭（跨家庭统一按 404 防探测） */
+  private async assertTripInFamily(
+    db: TableDriver,
+    tripId: bigint,
+    familyId: bigint,
+  ): Promise<void> {
+    const trip = await db.findUnique('trip', { id: tripId, deletedAt: null });
+    if (!trip || trip['familyId'] !== familyId) {
+      throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
+    }
+  }
+
+  /** 幂等插入 wish_trip 活跃关联 */
+  private async ensureWishTripLink(
+    tx: TxHandle,
+    wishId: bigint,
+    tripId: bigint,
+    userId: bigint,
+    now: Date,
+  ): Promise<void> {
+    const existing = await tx.db.findUnique('wishTrip', { wishId, tripId, deletedAt: null });
+    if (existing) return;
+    await tx.db.insert('wishTrip', {
+      id: tx.write.nextId(),
+      wishId,
+      tripId,
+      createdBy: userId,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      deletedToken: '',
+    });
+  }
+
+  /** 查询心愿的有效关联行程 ID（wish_trip 未删 且 对应 trip 未删；按创建时间升序） */
+  private async activeTripIdsOf(db: TableDriver, wishId: bigint, wishRow?: Row): Promise<bigint[]> {
+    const links = await db.findMany('wishTrip', { where: { wishId, deletedAt: null } });
+    const sorted = [...links].sort((a, b) => timeOf(a['createdAt']) - timeOf(b['createdAt']));
+    const result: bigint[] = [];
+    for (const l of sorted) {
+      const tid = l['tripId'] as bigint;
+      const trip = await db.findUnique('trip', { id: tid, deletedAt: null });
+      if (trip && !result.includes(tid)) result.push(tid);
+    }
+    if (result.length > 0) return result;
+    // 兼容未回填的旧数据：wish.tripId 非空且对应 trip 未删
+    const legacy = wishRow?.['tripId'] as bigint | null | undefined;
+    if (legacy !== null && legacy !== undefined) {
+      const trip = await db.findUnique('trip', { id: legacy, deletedAt: null });
+      if (trip) return [legacy];
+    }
+    return [];
+  }
+
   private async countVotes(tx: TxHandle, wishId: bigint): Promise<number> {
     const votes = await tx.db.findMany('wishVote', { where: { wishId, deletedAt: null } });
     return votes.length;
   }
 
   private async visibleFamilyIds(userId: bigint): Promise<Set<bigint>> {
-    const mine = await this.o.ctx.read.findMany('familyMember', { where: { userId, deletedAt: null } });
-    const managed = await this.o.ctx.read.findMany('familyMember', { where: { managedBy: userId, deletedAt: null } });
+    const mine = await this.o.ctx.read.findMany('familyMember', {
+      where: { userId, deletedAt: null },
+    });
+    const managed = await this.o.ctx.read.findMany('familyMember', {
+      where: { managedBy: userId, deletedAt: null },
+    });
     const s = new Set<bigint>();
     for (const m of mine) s.add(m['familyId'] as bigint);
     for (const m of managed) s.add(m['familyId'] as bigint);
     return s;
   }
 
-  private async assertFamilyMember(tx: TxHandle | DomainContext, familyId: bigint, userId: bigint): Promise<void> {
+  private async assertFamilyMember(
+    tx: TxHandle | DomainContext,
+    familyId: bigint,
+    userId: bigint,
+  ): Promise<void> {
     const db = 'db' in tx ? tx.db : tx.read;
     const m = await db.findUnique('familyMember', { familyId, userId, deletedAt: null });
     if (m) return;
-    const managed = await db.findMany('familyMember', { where: { familyId, managedBy: userId, deletedAt: null } });
+    const managed = await db.findMany('familyMember', {
+      where: { familyId, managedBy: userId, deletedAt: null },
+    });
     if (managed.length === 0) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
   }
 
   private async assertFamilyOwner(tx: TxHandle, familyId: bigint, userId: bigint): Promise<void> {
-    const o = await tx.db.findUnique('familyMember', { familyId, userId, role: 'OWNER', deletedAt: null });
+    const o = await tx.db.findUnique('familyMember', {
+      familyId,
+      userId,
+      role: 'OWNER',
+      deletedAt: null,
+    });
     if (!o) throw new AppError(ErrorCode.FORBIDDEN, '仅户主可执行该操作');
   }
 
@@ -420,6 +754,9 @@ function timeOf(v: unknown): number {
 
 /** 出行标题：取前 2 个心愿拼「XX之旅」 */
 function deriveTripTitle(wishes: Row[]): string {
-  const names = wishes.slice(0, 2).map((w) => stringCell(w, 'title') ?? '').filter(Boolean);
+  const names = wishes
+    .slice(0, 2)
+    .map((w) => stringCell(w, 'title') ?? '')
+    .filter(Boolean);
   return names.length > 0 ? `${names.join('·')} 之旅` : '新的出行';
 }

@@ -180,6 +180,8 @@ model Wish {
   family Family    @relation(fields: [familyId], references: [id])
   creator User     @relation(fields: [createdBy], references: [id])
   votes  WishVote[]
+  /// 2026-11-19：心愿 ↔ 行程 多对多（tripId 列保留为「最近一次关联的行程」兼容旧客户端）
+  wishTrips WishTrip[]
 
   @@index([familyId, status, deletedAt], name: "idx_wish_family_status")
   @@index([createdBy], name: "idx_wish_creator")
@@ -204,6 +206,27 @@ model WishVote {
   @@unique([wishId, userId, deletedToken], name: "uk_wish_user")
   @@index([userId, deletedAt], name: "idx_wish_vote_user")
   @@map("wish_vote")
+}
+
+/// 2026-11-19：心愿 ↔ 行程 多对多关联 —— uk_wish_trip 含 deletedToken
+/// 解除关联 / 行程删除 走软删（deletedAt + deletedToken=UUID），同一对可再次关联
+model WishTrip {
+  id           BigInt   @id
+  wishId       BigInt   @map("wish_id")
+  tripId       BigInt   @map("trip_id")
+  createdBy    BigInt   @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt    DateTime? @map("deleted_at") @db.DateTime(3)
+  /// 软删令牌（活跃行 ''；软删写 UUID）
+  deletedToken String   @default("") @map("deleted_token") @db.Char(36)
+
+  wish Wish @relation(fields: [wishId], references: [id])
+  trip Trip @relation(fields: [tripId], references: [id])
+
+  @@unique([wishId, tripId, deletedToken], name: "uk_wish_trip")
+  @@index([tripId, deletedAt], name: "idx_wish_trip_trip")
+  @@map("wish_trip")
 }
 
 // ============================================================================
@@ -234,6 +257,9 @@ model Trip {
   /// 2026-10-27：出行预算（最小单位整数，CNY 分）。NULL = 未设预算。
   /// 与 expense 的 amount_base 同口径（都是折算后的分），否则「花了多少 / 还剩多少」对不上。
   budgetMinor  BigInt? @map("budget_minor")
+  /// D-2026-11-19-01 P2-1：长图封面标题（跨会话持久化）。
+  /// NULL = 用户未改过 / 已清空 → 前端回退 trip.title。仅存标题文本，不含隐私正文。
+  posterTitle  String? @map("poster_title") @db.VarChar(128)
   /// D-2026-10-14-02：行程邀请码（8 位，去易混字符；NULL=尚未生成，读取时懒生成）
   inviteCode   String? @map("invite_code") @db.VarChar(16)
   /// D-2026-10-14-02：邀请码最近重置时间（无重置=创建时间；不复用 updated_at）
@@ -255,6 +281,8 @@ model Trip {
   mediaAssets MediaAsset[]
   histories TripHistory[]
   memories  MemoryArchive[]
+  /// 2026-11-19：心愿 ↔ 行程 多对多
+  wishTrips WishTrip[]
 
   @@unique([inviteCode, deletedAt], name: "trip_invite_code_deleted_at_key")
   @@index([familyId, status, deletedAt], name: "idx_trip_family_status")
@@ -871,6 +899,33 @@ model Idempotency {
   @@unique([scope, requestId], name: "uk_scope_request")
   @@index([expiresAt], name: "idx_idem_expires")
   @@map("idempotency")
+}
+
+/// D-2026-11-19-01 P2-2：长图分享埋点事件。
+/// 🔴 隐私：只存 tripId / userId / 长度分档 / 平台渠道枚举，**绝不存封面标题正文**。
+/// 幂等：唯一键 (scope, request_id) —— 同一次点击重复上报只落一行（与 Idempotency 表同构，但事件本体即记录）。
+model PosterEvent {
+  id           BigInt   @id
+  /// 事件名：poster_generated / poster_saved / poster_shared
+  eventType    String   @map("event_type") @db.VarChar(32)
+  userId       BigInt   @map("user_id")
+  tripId       BigInt   @map("trip_id")
+  /// 平台：weapp / h5；渠道：wechat / system（按事件类型二选一，另一列为 null）
+  platform     String?  @db.VarChar(16)
+  channel      String?  @db.VarChar(16)
+  /// 条目数分档：0 / 1-5 / 6-15 / 16+（不存精确值）
+  itemCountBucket String? @map("item_count_bucket") @db.VarChar(16)
+  /// 标题长度分档：1-10 / 11-20 / 21-40（不存正文）
+  titleLengthBucket String? @map("title_length_bucket") @db.VarChar(16)
+  /// 幂等：作用域（如 `POST:/analytics/poster-events:{userId}`）+ 请求唯一号
+  scope        String   @db.VarChar(191)
+  requestId    String?  @map("request_id") @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@unique([scope, requestId], name: "uk_poster_event_scope_request")
+  @@index([eventType, createdAt], name: "idx_poster_event_type_time")
+  @@index([tripId, createdAt], name: "idx_poster_event_trip")
+  @@map("poster_event")
 }
 
 /// M5：审计日志（reason / severity / retain_until 三列 + 到期清理）

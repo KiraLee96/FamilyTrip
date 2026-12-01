@@ -58,6 +58,13 @@ export const updateTripSchema = z.object({
   timezone: z.string().max(64).optional(),
   /** 出行预算；显式传 null = 取消预算（与「不传 = 不改」区分开） */
   budgetMinor: budgetInput.nullable().optional(),
+  /**
+   * D-2026-11-19-01 P2-1：长图封面标题持久化。
+   * 显式传 null = 清空（前端回退 trip.title）；不传 = 本次不改。
+   * 上限 128 与 trip.poster_title 列宽、trip.title 一致。
+   * 空串/纯空白放行到 service 归一为 null（与「空值回退」口径一致，不因保存标题把用户拦在 422）。
+   */
+  posterTitle: z.string().max(128).nullable().optional(),
   destinations: z
     .array(z.object({ name: z.string().min(1).max(64), note: z.string().max(256).optional() }))
     .max(20)

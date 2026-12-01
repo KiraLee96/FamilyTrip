@@ -77,3 +77,10 @@ export const wishToTripSchema = z.object({
 });
 
 export type WishToTripInput = z.infer<typeof wishToTripSchema>;
+
+/** 关联心愿到指定行程（多对多，幂等） */
+export const linkWishTripSchema = z.object({
+  tripId: idInput,
+});
+
+export type LinkWishTripInput = z.infer<typeof linkWishTripSchema>;

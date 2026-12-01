@@ -7,11 +7,13 @@ import type { DomainContext } from '../domain-context.js';
 import { WishService } from './wish.service.js';
 import {
   createWishSchema,
+  linkWishTripSchema,
   listWishQuerySchema,
   updateWishSchema,
   voteWishSchema,
   wishToTripSchema,
   type CreateWishInput,
+  type LinkWishTripInput,
   type ListWishQueryInput,
   type VoteWishInput,
   type WishToTripInput,
@@ -134,6 +136,40 @@ export function createWishDomain(o: WishDomainOptions): WishDomain {
       handler: async (ctx, input) => {
         const r = await service.vote(ctx.userId!, ctx.resourceId!, (input as VoteWishInput).vote);
         return { data: r };
+      },
+    },
+
+    // ── 心愿 ↔ 行程 多对多关联（幂等）─────────────────────
+    {
+      method: 'POST',
+      path: '/wishes/:id/trips',
+      auth: {
+        public: false,
+        resourceType: 'wish',
+        mode: 'WRITE',
+        ref: (id, _req, r) => ({ type: 'wish', id, familyId: r.familyId, tripId: r.tripId }),
+      },
+      schema: linkWishTripSchema as never,
+      handler: async (ctx, input) => {
+        const body = input as LinkWishTripInput;
+        const wish = await service.linkTrip(ctx.userId!, ctx.resourceId!, BigInt(body.tripId));
+        return { data: { wish } };
+      },
+    },
+    {
+      method: 'DELETE',
+      path: '/wishes/:id/trips/:tripId',
+      auth: {
+        public: false,
+        resourceType: 'wish',
+        mode: 'WRITE',
+        ref: (id, _req, r) => ({ type: 'wish', id, familyId: r.familyId, tripId: r.tripId }),
+      },
+      schema: linkWishTripSchema as never,
+      handler: async (ctx, input) => {
+        const body = input as LinkWishTripInput;
+        const wish = await service.unlinkTrip(ctx.userId!, ctx.resourceId!, BigInt(body.tripId));
+        return { data: { wish } };
       },
     },
 

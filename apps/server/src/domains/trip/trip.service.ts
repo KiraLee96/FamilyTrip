@@ -23,6 +23,8 @@
  *   注意：**不**软删成员行 —— 历史要保留「谁参加过」。
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { AppError, ErrorCode, inviteCodeInvalid } from '../../common/errors/error-code.js';
 import type { Row } from '../../common/db/table-client.js';
 import type { DomainContext, TxHandle } from '../domain-context.js';
@@ -139,6 +141,9 @@ export class TripService {
         endDate: input.endDate ? toDate(input.endDate) : null,
         timezone: input.timezone ?? 'Asia/Shanghai',
         budgetMinor: input.budgetMinor !== undefined ? BigInt(input.budgetMinor) : null,
+        // D-2026-11-19-01 P2-1：显式写 null，让内存驱动与 MySQL 都带出该列
+        // （否则内存行里是 undefined，GET 详情/列表两种驱动出参形状不一致）。
+        posterTitle: null,
         destinationsJson: input.destinations ? JSON.stringify(input.destinations) : null,
         actualJson: null,
         // D-2026-10-14-02 §2.2：建行程即生成邀请码 ——
@@ -308,6 +313,11 @@ export class TripService {
       timezone?: string;
       /** 出行预算；`null` = 取消预算，不传 = 不改 */
       budgetMinor?: string | null;
+      /**
+       * D-2026-11-19-01 P2-1：长图封面标题。
+       * `null` / 空串 / 纯空白 = 清空（前端回退 trip.title）；不传 = 不改。
+       */
+      posterTitle?: string | null;
       destinations?: Array<{ name: string; note?: string }>;
     },
   ): Promise<{ trip: Record<string, unknown>; updatedAt: string }> {
@@ -333,6 +343,12 @@ export class TripService {
       // 预算：显式 null 才是「取消预算」，undefined 表示这次不改（两者必须分开）
       if (input.budgetMinor !== undefined)
         data['budgetMinor'] = input.budgetMinor === null ? null : BigInt(input.budgetMinor);
+      // D-2026-11-19-01 P2-1：空串/纯空白归一为 null —— 与「空值回退 trip.title」口径一致，
+      // 避免存进一张「标题是空格」的长图。undefined = 本次不改，不碰该列。
+      if (input.posterTitle !== undefined) {
+        const trimmed = input.posterTitle?.trim();
+        data['posterTitle'] = trimmed ? trimmed : null;
+      }
 
       const affected = await tx.db.update(
         'trip',
@@ -380,6 +396,71 @@ export class TripService {
       // 子域级联软删（同一事务；驱动 update 即 updateMany 语义，返回受影响行数）
       for (const table of CASCADE_CHILD_TABLES) {
         await tx.db.update(table, { tripId, deletedAt: null }, { deletedAt: now, updatedAt: now });
+      }
+
+      // 2026-11-19：解除 wish_trip 关联，无剩余有效关联且状态为 PLANNED 的心愿退回 WANT
+      const affectedWishIds = new Set<bigint>();
+      const wishLinks = await tx.db.findMany('wishTrip', { where: { tripId, deletedAt: null } });
+      for (const l of wishLinks) {
+        await tx.db.update(
+          'wishTrip',
+          { id: l['id'] },
+          {
+            deletedAt: now,
+            deletedToken: randomUUID(),
+            updatedAt: now,
+          },
+        );
+        affectedWishIds.add(l['wishId'] as bigint);
+      }
+      // 兼容尚未回填的旧数据：直接通过 wish.tripId 指向该行程的未删心愿
+      const legacyWishes = await tx.db.findMany('wish', { where: { tripId, deletedAt: null } });
+      for (const w of legacyWishes) {
+        affectedWishIds.add(w['id'] as bigint);
+      }
+
+      for (const wid of affectedWishIds) {
+        const w = await tx.db.findUnique('wish', { id: wid, deletedAt: null });
+        if (!w) continue;
+        const otherLinks = await tx.db.findMany('wishTrip', {
+          where: { wishId: wid, deletedAt: null },
+        });
+        const validRemaining: bigint[] = [];
+        const sortedLinks = [...otherLinks].sort((a, b) => {
+          const ta =
+            a['createdAt'] instanceof Date
+              ? a['createdAt'].getTime()
+              : new Date(String(a['createdAt'])).getTime();
+          const tb =
+            b['createdAt'] instanceof Date
+              ? b['createdAt'].getTime()
+              : new Date(String(b['createdAt'])).getTime();
+          return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+        });
+        for (const l of sortedLinks) {
+          const otherTripId = l['tripId'] as bigint;
+          if (otherTripId === tripId) continue;
+          const otherTrip = await tx.db.findUnique('trip', { id: otherTripId, deletedAt: null });
+          if (otherTrip && !validRemaining.includes(otherTripId)) {
+            validRemaining.push(otherTripId);
+          }
+        }
+        const nextTripId =
+          validRemaining.length > 0 ? validRemaining[validRemaining.length - 1]! : null;
+        const curStatus = w['status'] as string;
+        const nextStatus =
+          validRemaining.length === 0 && curStatus === 'PLANNED' ? 'WANT' : curStatus;
+
+        await tx.db.update(
+          'wish',
+          { id: wid },
+          {
+            tripId: nextTripId,
+            status: nextStatus,
+            updatedAt: now,
+          },
+        );
+        await this.change(tx, 'wish', wid, w['familyId'] as bigint, nextTripId, 'UPDATE', now);
       }
 
       await this.change(tx, 'trip', tripId, t['familyId'] as bigint, tripId, 'DELETE', now);
