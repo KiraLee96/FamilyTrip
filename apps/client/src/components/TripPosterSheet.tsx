@@ -31,6 +31,14 @@ import { Loading } from './Loading';
 import { useAsync } from '../hooks/useAsync';
 import { shortDate, weekday } from './shared';
 import {
+  albumSaveFailureText,
+  exportFailureText,
+  isAlbumAuthDenied,
+  isPrivacyScopeMissing,
+  isUserCancel,
+  shareFailureText,
+} from '../utils/posterShare';
+import {
   POSTER_WIDTH,
   clampItems,
   drawPoster,
@@ -42,6 +50,47 @@ import {
 
 const IS_WEAPP = process.env.TARO_ENV === 'weapp';
 const CANVAS_ID = 'trip-poster';
+
+/** 统一短提示（toast 会被截断，只放一句话；长说明走 showModal） */
+function toast(title: string, icon: 'none' | 'success' = 'none'): void {
+  void Taro.showToast({ title, icon });
+}
+
+/**
+ * 小程序基础库能力探测：`showShareImageMenu` 2.14.4 起才有。
+ * 直接调用在旧基础库上是 TypeError，原先会被 catch 成「不支持」再走同样会失败的保存，
+ * 用户只看到一句一闪而过的 toast —— 现在先探测，再给明确的「保存后转发」出口。
+ */
+function canUseShareImageMenu(): boolean {
+  try {
+    const canIUse = (Taro as unknown as { canIUse?: (api: string) => boolean }).canIUse;
+    return typeof canIUse === 'function' ? canIUse('showShareImageMenu') : true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * 给异步操作加超时。
+ * 🔴 个别基础库在弹层刚出现时 `ctx.draw` 的回调不回来，此前会永远停在
+ * 「生成中…」：三个按钮全灰、点了没反应，正是反馈里「操作无响应」的一种形态。
+ * 超时后不再干等，直接尝试导出；真导出失败会落到明确提示。
+ */
+function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    task.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
 
 /** 安排时间文案：有起止显示区间，否则单点（与详情页 timeText 同口径） */
 function timeText(it: ItineraryItem): string {
@@ -291,17 +340,23 @@ export function TripPosterSheet({
       if (IS_WEAPP) {
         const ctx = Taro.createCanvasContext(CANVAS_ID) as unknown as TaroCtxLike;
         drawPoster(taroPainter(ctx), data);
-        // 等 draw 真正落盘再导出，否则截到半张白图
-        await new Promise<void>((resolve) => {
-          ctx.draw(false, () => resolve());
-        });
-        const res = await Taro.canvasToTempFilePath({
-          canvasId: CANVAS_ID,
-          width: POSTER_WIDTH,
-          height,
-          destWidth: POSTER_WIDTH,
-          destHeight: height,
-        });
+        // 等 draw 真正落盘再导出，否则截到半张白图；回调不回来时最多等 3 秒
+        await withTimeout(
+          new Promise<void>((resolve) => {
+            ctx.draw(false, () => resolve());
+          }),
+          3000,
+        ).catch(() => undefined);
+        const res = await withTimeout(
+          Taro.canvasToTempFilePath({
+            canvasId: CANVAS_ID,
+            width: POSTER_WIDTH,
+            height,
+            destWidth: POSTER_WIDTH,
+            destHeight: height,
+          }),
+          10000,
+        );
         setImagePath(res.tempFilePath);
       } else {
         const el = await waitForCanvas();
@@ -327,8 +382,8 @@ export function TripPosterSheet({
         setImagePath(el.toDataURL('image/png'));
       }
       drewRef.current = true;
-    } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : '生成长图失败，请重试');
+    } catch {
+      setErr(exportFailureText());
     } finally {
       setBusy(false);
     }
@@ -340,43 +395,131 @@ export function TripPosterSheet({
     void render();
   }, [t, q.loading, render]);
 
+  /** 弹一句说明；弹窗不可用时退回 toast，保证「一定有反馈」 */
+  const notice = async (title: string, content: string): Promise<void> => {
+    try {
+      await Taro.showModal({ title, content, showCancel: false, confirmText: '知道了' });
+    } catch {
+      toast(title);
+    }
+  };
+
   /** 保存到相册（小程序）/ 下载（H5） */
   const save = async (): Promise<void> => {
-    if (imagePath === '') return;
+    if (busy) return;
+    if (imagePath === '') {
+      toast('长图还没生成好，请稍候再试');
+      return;
+    }
     if (IS_WEAPP) {
       try {
         await Taro.saveImageToPhotosAlbum({ filePath: imagePath });
-        void Taro.showToast({ title: '已保存到相册', icon: 'success' });
-      } catch {
-        void Taro.showToast({ title: '保存失败，请允许相册权限后重试', icon: 'none' });
+        toast('已保存到相册', 'success');
+        return;
+      } catch (e: unknown) {
+        if (isUserCancel(e)) return;
+        if (isPrivacyScopeMissing(e)) {
+          // 小程序后台没声明「相册（仅写入）」：用户去手机设置也没用，别误导
+          await notice('暂时存不进相册', albumSaveFailureText(e));
+          return;
+        }
+        if (isAlbumAuthDenied(e)) {
+          // 微信的授权框只弹一次；此前拒绝过就每次直接 fail —— 必须给「去设置」的出口
+          let goSetting = false;
+          try {
+            const res = await Taro.showModal({
+              title: '需要相册权限',
+              content: albumSaveFailureText(e),
+              confirmText: '去设置',
+              cancelText: '暂不保存',
+            });
+            goSetting = res.confirm;
+          } catch {
+            goSetting = false;
+          }
+          if (!goSetting) {
+            toast('已取消保存');
+            return;
+          }
+          try {
+            await Taro.openSetting();
+          } catch {
+            /* 拿不到设置页就继续重试一次，由重试结果兜底 */
+          }
+          try {
+            await Taro.saveImageToPhotosAlbum({ filePath: imagePath });
+            toast('已保存到相册', 'success');
+          } catch (retryErr: unknown) {
+            await notice('还是存不进相册', albumSaveFailureText(retryErr));
+          }
+          return;
+        }
+        await notice('保存没有成功', albumSaveFailureText(e));
+        return;
       }
-      return;
     }
-    const a = document.createElement('a');
-    a.href = imagePath;
-    a.download = `${tripTitle}-行程安排.png`;
-    a.click();
-    void Taro.showToast({ title: '已开始下载', icon: 'none' });
+    // H5：<a download> 必须挂进文档再点（游离节点在 Safari 上不触发下载）
+    try {
+      const name = `${coverTitle.trim() === '' ? tripTitle : coverTitle.trim()}-行程长图.png`;
+      const a = document.createElement('a');
+      a.href = imagePath;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      toast('已开始下载');
+    } catch {
+      await notice('下载没有成功', '可以稍后重试，或先把长图截屏保存。');
+    }
+  };
+
+  /** 「先保存再转发」出口：转发不可用/失败时给用户一个能继续的按钮 */
+  const offerSaveInstead = async (title: string, content: string): Promise<void> => {
+    try {
+      const res = await Taro.showModal({
+        title,
+        content,
+        confirmText: '保存图片',
+        cancelText: '知道了',
+      });
+      if (res.confirm) await save();
+    } catch {
+      toast('可以点「保存」把长图存到相册');
+    }
   };
 
   /** 分享图片（小程序走微信分享面板；H5 优先系统分享面板，不支持则引导保存） */
   const share = async (): Promise<void> => {
-    if (imagePath === '') return;
+    if (busy) return;
+    if (imagePath === '') {
+      toast('长图还没生成好，请稍候再试');
+      return;
+    }
     if (IS_WEAPP) {
+      if (!canUseShareImageMenu()) {
+        await offerSaveInstead(
+          '当前微信版本不能直接转发长图',
+          '可以先把长图保存到相册，再从相册转发给微信好友。',
+        );
+        return;
+      }
       try {
-        // 基础库 2.14.4+；可发给微信好友/朋友圈。老版本 reject → 降级保存相册
+        // 基础库 2.14.4+；可发给微信好友/朋友圈
         await Taro.showShareImageMenu({ path: imagePath });
-      } catch {
-        void Taro.showToast({ title: '当前微信版本不支持直接分享，已改为保存图片', icon: 'none' });
-        await save();
+      } catch (e: unknown) {
+        if (isUserCancel(e)) return; // 打开了面板又关掉，属于正常操作
+        await offerSaveInstead('转发没有成功', shareFailureText(e));
       }
       return;
     }
     // H5：Web Share API 调起系统分享面板（手机浏览器可用，需用户手势+https）
     // 🔴 DOM lib 已内置 Navigator.share/canShare，签名以 ShareData 为准；
     //    files 字段在 TS 5.6 的 ShareData 中可能缺席，故用结构化断言而非扩展 Navigator。
-    if (typeof navigator.share !== 'function' || !imagePath.startsWith('data:')) {
-      void Taro.showToast({ title: '当前浏览器不支持直接分享，请先保存图片', icon: 'none' });
+    if (typeof navigator.share !== 'function') {
+      await offerSaveInstead(
+        '当前浏览器不能直接分享长图',
+        '可以先把长图保存下来，再发给微信好友。',
+      );
       return;
     }
     try {
@@ -388,11 +531,12 @@ export function TripPosterSheet({
       });
       const shareData = { files: [file], title: coverTitle || tripTitle };
       if (typeof navigator.canShare === 'function' && !navigator.canShare(shareData)) {
-        throw new Error('文件分享不可用');
+        throw new Error('files 分享不可用');
       }
       await navigator.share(shareData);
-    } catch {
-      void Taro.showToast({ title: '分享已取消或不可用，可先保存图片', icon: 'none' });
+    } catch (e: unknown) {
+      if (isUserCancel(e)) return;
+      await offerSaveInstead('分享没有成功', shareFailureText(e));
     }
   };
 
@@ -490,16 +634,20 @@ export function TripPosterSheet({
                 <Icon name="edit" size={14} />
                 {busy ? '生成中…' : '重新生成'}
               </View>
+              {/*
+                🔴 按钮只在「生成中」时不可点；长图没生成好时也要给反馈
+                （此前 imagePath 为空就挂空 onClick，用户点了完全没反应）。
+              */}
               <View
-                className={`btn sheet__op poster-op ${imagePath === '' || busy ? 'btn--busy' : ''}`}
-                onClick={imagePath === '' || busy ? undefined : () => void share()}
+                className={`btn sheet__op poster-op ${busy ? 'btn--busy' : ''}`}
+                onClick={busy ? undefined : () => void share()}
               >
                 <Icon name="share" size={14} />
                 分享
               </View>
               <View
-                className={`btn btn--ghost sheet__op poster-op ${imagePath === '' || busy ? 'btn--busy' : ''}`}
-                onClick={imagePath === '' || busy ? undefined : () => void save()}
+                className={`btn btn--ghost sheet__op poster-op ${busy ? 'btn--busy' : ''}`}
+                onClick={busy ? undefined : () => void save()}
               >
                 <Icon name="download" size={14} />
                 保存
