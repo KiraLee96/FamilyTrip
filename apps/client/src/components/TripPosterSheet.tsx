@@ -30,6 +30,7 @@ import { Icon } from './Icon';
 import { Loading } from './Loading';
 import { useAsync } from '../hooks/useAsync';
 import { shortDate, weekday } from './shared';
+import { tripDayNo } from '../utils/dateRange';
 import {
   POSTER_WIDTH,
   clampItems,
@@ -63,10 +64,7 @@ export function groupByDay(items: ItineraryItem[], startDate?: string): PosterDa
   const start = startDate ?? dates[0] ?? '';
 
   return dates.map((date, i) => {
-    const dayNo =
-      start !== ''
-        ? Math.max(1, Math.round((Date.parse(date) - Date.parse(start)) / 86400000) + 1)
-        : i + 1;
+    const dayNo = tripDayNo(date, start) ?? i + 1;
     const list = [...(map.get(date) ?? [])].sort((a, b) => {
       const ta = a.startTime ?? '';
       const tb = b.startTime ?? '';
