@@ -7,7 +7,7 @@
  * 加入成功 → Taro.showToast → 切回「我的」tab 查看新家庭。
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View, Input } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
@@ -27,6 +27,20 @@ export function JoinFamilyPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
+  /**
+   * 加入成功后的切 tab 是延迟 800ms 做的（先让 toast 看得见）。
+   * 这个定时器必须随页面销毁取消：用户抢先点「返回」后页面已卸载，
+   * 定时器醒来再从「不存在的页面」发起 switchTab —— 微信报
+   * `routeDone with a webviewId N is not found`。
+   */
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (jumpTimer.current !== null) clearTimeout(jumpTimer.current);
+    },
+    [],
+  );
+
   const join = useCallback(async () => {
     if (code.trim() === '') {
       setErr('请输入邀请码');
@@ -45,8 +59,12 @@ export function JoinFamilyPage() {
           : `已加入「${result.family.name}」`,
         icon: 'none',
       });
-      // 切回「我的」tab（switchTab，非压栈）
-      setTimeout(() => navigate('/profile'), 800);
+      // 切回「我的」tab（switchTab，非压栈）。重复点击只保留最后一次定时器。
+      if (jumpTimer.current !== null) clearTimeout(jumpTimer.current);
+      jumpTimer.current = setTimeout(() => {
+        jumpTimer.current = null;
+        navigate('/profile');
+      }, 800);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : '加入失败');
     } finally {

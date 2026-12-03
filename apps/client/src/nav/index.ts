@@ -94,19 +94,83 @@ function toTaroUrl(to: string): { url: string; tab: boolean } {
   return { url: to, tab: false };
 }
 
+/**
+ * 微信小程序页面栈上限（含当前页）。
+ * 到 10 层后微信路由层不再正常记账，报 `routeDone with a webviewId N is not found`。
+ */
+const PAGE_STACK_LIMIT = 10;
+
+/** 同一地址在这个窗口内重复触发，视为「双击 / 事件冒泡」，只放行第一次 */
+const NAV_DEDUPE_MS = 500;
+
+let lastNavUrl = '';
+let lastNavAt = 0;
+
+/** 当前页面栈深度；拿不到时按 1 处理（等价于「没有上一页」） */
+function stackDepth(): number {
+  try {
+    const pages = Taro.getCurrentPages();
+    return Array.isArray(pages) && pages.length > 0 ? pages.length : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function rememberNav(url: string): void {
+  lastNavUrl = url;
+  lastNavAt = Date.now();
+}
+
 /** 跳转：tab 页走 switchTab，其余走 navigateTo（带参数时走 query） */
 export function navigate(to: string): void {
   if (!to) return;
   const { url, tab } = toTaroUrl(to);
+
+  // 双击 / 父节点与子节点同时监听点击：两次压栈后前一个 webview 立刻被回收，
+  // routeDone 回来时找不到它 —— 去重挡掉第二跳。
+  if (url === lastNavUrl && Date.now() - lastNavAt < NAV_DEDUPE_MS) return;
+  rememberNav(url);
+
   if (tab) {
     void Taro.switchTab({ url }).catch(() => {});
     return;
   }
+
+  /**
+   * 栈快满时改用 redirectTo 覆盖当前页。
+   * 继续 navigateTo 会撞小程序 10 层上限，此后微信路由层引用的 webview 已被销毁，
+   * 就报 `routeDone with a webviewId N is not found`。
+   */
+  if (stackDepth() >= PAGE_STACK_LIMIT) {
+    void Taro.redirectTo({ url }).catch(() => {});
+    return;
+  }
+
   void Taro.navigateTo({ url }).catch(() => {});
 }
 
-/** 返回上一页 */
+/**
+ * 覆盖当前页（不进栈）。tab 页自动走 switchTab（redirectTo 不接受 tab 页）。
+ * ============================================================================
+ * 🔴 用于「回不去原页」的跳转（如加入成功 → 行程详情）。
+ *    这类跳转此前写成 `setTimeout(() => navigate(...), 800)`：用户在 800ms 里点
+ *    「返回」会先销毁当前页，定时器醒来再从一个已经不存在的页面压栈，微信同样报
+ *    `routeDone with a webviewId N is not found`。
+ */
+export function replace(to: string): void {
+  if (!to) return;
+  const { url, tab } = toTaroUrl(to);
+  rememberNav(url);
+  if (tab) {
+    void Taro.switchTab({ url }).catch(() => {});
+    return;
+  }
+  void Taro.redirectTo({ url }).catch(() => {});
+}
+
+/** 返回上一页（首个页面没有上一页，直接忽略，避免系统报 cannot navigate back） */
 export function back(): void {
+  if (stackDepth() <= 1) return;
   void Taro.navigateBack().catch(() => {});
 }
 
@@ -125,13 +189,11 @@ export function back(): void {
  *    改为 redirectTo 覆盖当前页，保证用户不会卡在一个没有出口的页面。
  */
 export function backOr(fallbackTo: string): void {
-  const depth = Taro.getCurrentPages().length;
-  if (depth > 1) {
-    void Taro.navigateBack().catch(() => {});
+  if (stackDepth() > 1) {
+    back();
     return;
   }
-  const { url } = toTaroUrl(fallbackTo);
-  void Taro.redirectTo({ url }).catch(() => {});
+  replace(fallbackTo);
 }
 
 /** 读取当前页面路由参数（替代 react-router 的 useParams） */

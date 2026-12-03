@@ -17,7 +17,7 @@ import { Text, View, Input } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
-import { navigate, back, useRouteParams } from '../nav';
+import { back, replace, useRouteParams } from '../nav';
 import { Icon } from '../components/Icon';
 import { PageLayout } from '../components/PageLayout';
 import { useShareCard } from '../hooks/useShareCard';
@@ -48,8 +48,11 @@ export function JoinTripPage() {
         title: result.alreadyMember ? '你已在这场行程中' : `已加入「${result.trip.title}」`,
         icon: 'none',
       });
-      // 用 redirect 替换当前页：返回键不会再回到加入页
-      setTimeout(() => navigate(`/trips/${result.trip.id}`), 800);
+      // 直接覆盖当前页（redirectTo）：不进栈，返回键也不会再回到加入页。
+      // 原先写成 setTimeout(..., 800) + navigateTo，用户在这 800ms 里点「返回」
+      // 会先销毁本页，定时器醒来后再压栈 → `routeDone with a webviewId N is not found`。
+      // toast 是小程序级浮层，换页后仍会显示到超时，不必为它延迟跳转。
+      replace(`/trips/${result.trip.id}`);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : '加入失败');
     } finally {
