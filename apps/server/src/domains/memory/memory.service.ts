@@ -474,15 +474,31 @@ export class MemoryService {
     await tx.db.update(model, { id }, { refId: null });
   }
 
+  /**
+   * 家庭成员校验（回忆是**家庭共享**资产，成员/代管人都能看）。
+   *
+   * 🔴 口径必须与 wish / media / trip 三处保持一致：
+   *     ① `findUnique({familyId, userId})` —— 单行精确匹配，不是「读全表再内存比对」；
+   *     ② **代管人也能看**：虚拟成员（孩子/长辈）的 `user_id` 为空、
+   *        由 `managed_by` 指向家长。缺 ② 时家长会被判成 404。
+   *
+   *    此前这里只做 `members.some(m => m.userId === userId)`，两条都缺：
+   *    代管家长看到的是「资源不存在」（回忆墙空白/年度回忆 404），
+   *    而同一个家庭里其他接口（愿望、照片、行程）一切正常 —— 极难反推。
+   */
   private async assertFamilyMember(
     src: DomainContext | TxHandle,
     familyId: bigint,
     userId: bigint,
   ): Promise<void> {
     const db = 'db' in src ? src.db : src.read;
-    const members = await db.findMany('familyMember', { where: { familyId, deletedAt: null } });
-    const ok = members.some((m) => m['userId'] === userId);
-    if (!ok) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
+    const mine = await db.findUnique('familyMember', { familyId, userId, deletedAt: null });
+    if (mine) return;
+    const managed = await db.findMany('familyMember', {
+      where: { familyId, managedBy: userId, deletedAt: null },
+    });
+    if (managed.length > 0) return;
+    throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
   }
 
   private async change(

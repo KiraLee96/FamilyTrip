@@ -598,6 +598,32 @@ async function resolveFamilyId(): Promise<string> {
 }
 
 /**
+ * 家庭 id 作用域的读：4040 时刷新一次家庭 id 再试。
+ * ============================================================================
+ * 背景：`resolveFamilyId` 把「我的第一个家庭」缓存在模块内存里。只要家庭在
+ * **另一处**发生变化 —— 另一台设备上解散、户主把人移出、自己新建/加入了家庭 ——
+ * 这份缓存就是过期的。服务端 `assertFamilyMember` 找不到成员关系，按「不存在」
+ * 回 4040（`资源不存在`）。
+ *
+ * 表现正是「`/memories?familyId=...` 报 404，但页面其他接口正常」：只有
+ * 回忆/照片这类**只带 familyId、不带 tripId** 的接口走这里，别的接口各自
+ * 从行程/家庭详情拿 id。
+ *
+ * 只对 4040 重试一次：4010 由登录链路处理，其余错误原样抛出 ——
+ * 绝不把真错误吞成「空数据」。
+ */
+async function withCurrentFamily<T>(run: (familyId: string) => Promise<T>): Promise<T> {
+  const familyId = await resolveFamilyId();
+  try {
+    return await run(familyId);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== 4040) throw e;
+    resetFamilyIdCache();
+    return run(await resolveFamilyId());
+  }
+}
+
+/**
  * 列表端点统一拆包：后端 list 信封为 `{items, meta}`。
  * （checklist 域例外——直接回裸数组，见 listChecklist）
  */
@@ -827,6 +853,8 @@ export function createHttpClient(): ApiClient {
     },
     createFamily: async (input) => {
       const r = await request<{ family: Record<string, unknown> }>('POST', '/families', input);
+      // 新建后「我的家庭」集合变了：丢掉兜底缓存，别让后续请求还解析到旧家庭
+      resetFamilyIdCache();
       return toFamily(r.family);
     },
     updateFamily: async (id, input) => {
@@ -848,6 +876,8 @@ export function createHttpClient(): ApiClient {
         '/families/join',
         input,
       );
+      // 同上：换了/多了一个家庭，familyId 兜底缓存必须失效
+      resetFamilyIdCache();
       const result: JoinFamilyResult = {
         family: toFamily(r.family),
         alreadyMember: asBoolean(r.alreadyMember),
@@ -1388,12 +1418,12 @@ export function createHttpClient(): ApiClient {
 
     // ---- memory ----
     listMemories: async (query) => {
-      const familyId = await resolveFamilyId();
-      const parts = [`familyId=${familyId}`];
-      if (query?.type !== undefined) parts.push(`type=${query.type}`);
-      if (query?.year !== undefined) parts.push(`year=${query.year}`);
-      const r = await requestList<MemoryArchive>('GET', `/memories?${parts.join('&')}`);
-      return r;
+      return withCurrentFamily((familyId) => {
+        const parts = [`familyId=${familyId}`];
+        if (query?.type !== undefined) parts.push(`type=${query.type}`);
+        if (query?.year !== undefined) parts.push(`year=${query.year}`);
+        return requestList<MemoryArchive>('GET', `/memories?${parts.join('&')}`);
+      });
     },
     getMemory: (id) =>
       request<{ memory: MemoryArchive; snapshot: MemorySnapshot }>('GET', `/memories/${id}`),

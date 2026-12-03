@@ -448,6 +448,27 @@ function AnnualMemorySection({ year }: { year: number }) {
 
   if (list.loading || detail.loading) return null;
 
+  /**
+   * 拉列表/详情失败时**不能**装成「本年度回忆还没生成」：
+   * 那样用户会对着一个其实查不到的档案点「生成」，再吃一次同样的错误。
+   * 这里改为就地显示失败原因 + 重试入口（不阻塞页面其他内容）。
+   */
+  const loadError = list.error ?? detail.error;
+  if (loadError !== undefined) {
+    return (
+      <>
+        <View className="section-title">年度回忆 · {year}</View>
+        <ErrorBox
+          message={loadError}
+          onRetry={() => {
+            list.reload();
+            detail.reload();
+          }}
+        />
+      </>
+    );
+  }
+
   const snap = detail.data ?? null;
 
   return (
