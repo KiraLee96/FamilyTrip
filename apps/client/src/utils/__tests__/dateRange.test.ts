@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { dateRange, formatDateRange, tripDays } from '../dateRange';
+import { dateRange, formatDateRange, tripDayNo, tripDays } from '../dateRange';
 import type { Trip } from '../../api/types';
 
 describe('formatDateRange 同年', () => {
@@ -84,5 +84,42 @@ describe('tripDays 天数', () => {
 
   it('缺日期返回 0', () => {
     expect(tripDays({} as Trip)).toBe(0);
+  });
+});
+
+describe('tripDayNo 安排所属天数', () => {
+  it('起始日当天是第 1 天', () => {
+    expect(tripDayNo('2026-12-01', '2026-12-01')).toBe(1);
+  });
+
+  it('按日期差编号，不按「第几个有安排的日子」', () => {
+    // 只在 12/04 有一条安排：它是第 4 天，而不是第 1 天。
+    expect(tripDayNo('2026-12-04', '2026-12-01')).toBe(4);
+  });
+
+  it('乱序添加也按日期落到同一天数', () => {
+    expect(tripDayNo('2026-12-02', '2026-12-01')).toBe(2);
+    expect(tripDayNo('2026-12-05', '2026-12-01')).toBe(5);
+  });
+
+  it('起始日期变更后同一条安排的天数跟着变', () => {
+    expect(tripDayNo('2026-12-04', '2026-12-01')).toBe(4);
+    expect(tripDayNo('2026-12-04', '2026-12-03')).toBe(2);
+  });
+
+  it('跨年/跨月按真实日期差算', () => {
+    expect(tripDayNo('2027-01-02', '2026-12-30')).toBe(4);
+    expect(tripDayNo('2026-03-01', '2026-02-27')).toBe(3);
+  });
+
+  it('早于起始日按第 1 天兜底', () => {
+    expect(tripDayNo('2026-11-30', '2026-12-01')).toBe(1);
+  });
+
+  it('起始日或日期缺失/非法时返回 null，交给调用方回退', () => {
+    expect(tripDayNo('2026-12-04', undefined)).toBeNull();
+    expect(tripDayNo(undefined, '2026-12-01')).toBeNull();
+    expect(tripDayNo('2026-12-04', '待定')).toBeNull();
+    expect(tripDayNo('2026-13-40', '2026-12-01')).toBeNull();
   });
 });

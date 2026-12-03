@@ -44,6 +44,7 @@ import { useAsync } from '../hooks/useAsync';
 import { useShareCard } from '../hooks/useShareCard';
 import { rangeText } from '../utils/calendar';
 import { DEFAULT_CENTER, resolveCityCenter } from '../utils/cityCoords';
+import { tripDayNo } from '../utils/dateRange';
 import {
   EXPENSE_CATEGORIES,
   TRANSPORT_LABEL,
@@ -543,6 +544,7 @@ function TripDetailContent() {
             tripId={tripId}
             familyId={t.familyId}
             defaultDate={t.startDate ?? undefined}
+            startDate={t.startDate ?? undefined}
             destination={t.destinations?.[0]?.name}
             localImages={localImages}
             onImageUploaded={rememberImage}
@@ -938,6 +940,7 @@ function ItineraryTab({
   tripId,
   familyId,
   defaultDate,
+  startDate,
   destination,
   localImages,
   onImageUploaded,
@@ -946,6 +949,8 @@ function ItineraryTab({
   tripId: string;
   familyId: string;
   defaultDate?: string;
+  /** 行程起始日期：每条安排的天数按它和自身日期计算，不按添加顺序 */
+  startDate?: string;
   /** 行程目的地（首个），无坐标标记时用来把地图视野落到该城市 */
   destination?: string;
   /** 本会话上传图片的本地路径（assetId → tempFilePath），透传给卡片渲染 */
@@ -1079,10 +1084,12 @@ function ItineraryTab({
       ) : (
         dates.map((d, dayIdx) => {
           const dayItems = items.filter((i) => i.date === d);
+          // 按「自身日期 - 行程起始日」算天数；缺起始日时退回旧的按日排序口径。
+          const dayNo = tripDayNo(d, startDate) ?? dayIdx + 1;
           return (
             <View className="day" key={d}>
               <View className="day__head">
-                <Text className="day__no">第{dayIdx + 1}天</Text>
+                <Text className="day__no">第{dayNo}天</Text>
                 <Text className="day__date">
                   （{shortDate(d)}）{weekday(d)} · {dayItems.length} 项安排
                 </Text>

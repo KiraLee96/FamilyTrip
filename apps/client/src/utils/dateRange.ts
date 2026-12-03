@@ -71,3 +71,23 @@ export function dateRange(t: Trip): string {
   const base = formatDateRange(t.startDate, t.endDate);
   return days > 0 ? `${base} · ${days} 天` : base;
 }
+
+/**
+ * 某条安排的日期 → 行程第几天（含头含尾，起始日 = 第 1 天）。
+ * ============================================================================
+ * 🔴 天数必须由日期差算出，不能按「第几个有安排的日子」顺序编号：
+ *    行程 12/01 出发、只在 12/04 加一条安排时，它应是第 4 天而不是第 1 天；
+ *    起始日期改了，同一条安排的天数也要跟着变。
+ *
+ * 日期早于起始日（用户把安排填到行程外）按第 1 天兜底，与长图口径一致；
+ * 起始日/日期缺失或非法时返回 null，由调用方回退到「第几个有安排的日子」。
+ */
+export function tripDayNo(date?: string | null, startDate?: string | null): number | null {
+  const day = typeof date === 'string' ? date.trim() : '';
+  const start = typeof startDate === 'string' ? startDate.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return null;
+  const a = Date.parse(`${start}T00:00:00Z`);
+  const b = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.max(1, Math.round((b - a) / 86_400_000) + 1);
+}
