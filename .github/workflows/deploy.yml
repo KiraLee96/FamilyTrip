@@ -1,0 +1,152 @@
+name: deploy
+
+# 生产发布：手动触发 + environment 审批，服务器上只执行 deploy/agent-deploy.sh。
+# 不在 push 时自动发布——发布是显式动作，合并到 main 只代表"可以发"。
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 操作
+        type: choice
+        required: true
+        default: check
+        options: [check, deploy, rollback]
+      sha:
+        description: rollback 目标 sha（留空 = 服务器记录的"上次成功发布"）
+        type: string
+        required: false
+        default: ''
+      allow_migration:
+        description: 允许执行数据库迁移（不可逆，确认迁移文件已评审再勾）
+        type: boolean
+        required: true
+        default: false
+      skip_selfcheck:
+        description: 跳过版本自检（仅当本轮确实删改过自检探针路由时勾选）
+        type: boolean
+        required: true
+        default: false
+      auto_rollback:
+        description: 健康检查失败自动回滚代码（有迁移时不要勾）
+        type: boolean
+        required: true
+        default: false
+
+concurrency:
+  group: family-trip-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: 校验输入
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.mode }}" = "rollback" ] && [ "${{ inputs.allow_migration }}" = "true" ]; then
+            echo "::error::rollback 不执行迁移，allow_migration 必须为 false"
+            exit 1
+          fi
+          if [ "${{ inputs.mode }}" = "deploy" ] && [ "${{ inputs.allow_migration }}" = "true" ]; then
+            echo "::warning::本次发布会执行数据库迁移（不可逆），请确认迁移文件已评审"
+          fi
+          # sha 会被拼进 ssh 命令串，只允许 7-40 位十六进制
+          case "$TARGET_SHA" in
+            '') ;;
+            *[!0-9a-f]*)
+              echo "::error::sha 只允许十六进制字符"
+              exit 1
+              ;; esac
+          if [ -n "$TARGET_SHA" ] && [ "${#TARGET_SHA}" -lt 7 ]; then
+            echo "::error::sha 至少 7 位"
+            exit 1
+          fi
+
+      - name: 执行（服务器侧只有 agent-deploy.sh 这一个入口）
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          MODE: ${{ inputs.mode }}
+          TARGET_SHA: ${{ inputs.sha }}
+          ALLOW_MIGRATION: ${{ inputs.allow_migration }}
+          SKIP_SELFCHECK: ${{ inputs.skip_selfcheck }}
+          AUTO_ROLLBACK: ${{ inputs.auto_rollback }}
+        run: |
+          set -euo pipefail
+
+          missing=""
+          for v in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            eval "val=\${$v:-}"
+            [ -n "$val" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::缺 secrets:$missing"
+            exit 1
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+          # 服务器 authorized_keys 里配了 command= 强制入口，ssh 后面的字符串
+          # 会作为 SSH_ORIGINAL_COMMAND 交给 agent-deploy.sh 解析。
+          args="$MODE"
+          [ "$ALLOW_MIGRATION" = "true" ] && args="$args --allow-migration"
+          [ "$SKIP_SELFCHECK" = "true" ] && args="$args --skip-selfcheck"
+          [ "$AUTO_ROLLBACK" = "true" ] && args="$args --auto-rollback"
+          if [ "$MODE" = "rollback" ] && [ -n "$TARGET_SHA" ]; then
+            args="$args $TARGET_SHA"
+          fi
+
+          set +e
+          ssh -i ~/.ssh/deploy_key \
+              -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 \
+              "$DEPLOY_USER@$DEPLOY_HOST" "$args" > deploy.out 2> deploy.err
+          ssh_rc=$?
+          set -e
+
+          echo "--- 服务器 stderr（末 40 行）---"
+          tail -n 40 deploy.err || true
+
+          result="$(tail -n 1 deploy.out)"
+          printf '%s\n' "$result" > result.json
+
+          if [ "$ssh_rc" -ne 0 ] && [ -z "$result" ]; then
+            echo "::error::SSH 连接失败（rc=$ssh_rc），没有拿到脚本输出"
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync("result.json", "utf8").trim();
+            let r;
+            try {
+              r = JSON.parse(raw);
+            } catch {
+              console.error("::error::最后一行不是 JSON（SSH 没进到脚本？）：" + raw.slice(0, 300));
+              process.exit(2);
+            }
+            const lines = [
+              `｜mode: ${r.mode}｜code: ${r.code}｜ok: ${r.ok}`,
+              `｜sha: ${r.shaBefore || "-"} → ${r.shaAfter || "-"}`,
+              `｜migrations: ${r.migrations}｜health: ${r.health}｜selfcheck: ${r.selfcheck}｜${r.durationSec}s`,
+              `｜日志: ${r.log || "-"}`,
+              r.message ? `｜${r.message}` : ""
+            ].filter(Boolean);
+            console.log(lines.join("\n"));
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "## 发布结果\n\n```\n" + lines.join("\n") + "\n```\n");
+            process.exit(r.ok === true ? 0 : 1);
+          '

@@ -105,7 +105,7 @@ pm2 logs family-trip --lines 50
 | `data driver`                    | 驱动类型（memory/prisma）                   | 出现 `prisma` 才对                                                                   |
 
 ```bash
-curl -s http://127.0.0.1:3000/health   # 本机自测：{"code":0,"data":{"status":"up"},...}
+curl -s http://127.0.0.1:3010/health   # 本机自测：{"code":0,"data":{"status":"up"},...}
 
 # 开机自启：startup + save 两步都要，缺一不可
 # 🔴 pm2 save 单独不救命——没有 systemd 单元，重启后 pm2 daemon 不起，进程全丢
@@ -178,6 +178,10 @@ sudo systemctl stop mysql                        # 仅当 MySQL 本身出问题
 | 关键验证 | `/health` → `{"code":0,"status":"up"}`；`/api/fx/rate` → 4010 缺少 Authorization（链路+信封正常）                                |
 
 日常运维命令（都以 ubuntu 身份）：
+
+> 🤖 自动发布：`deploy/agent-deploy.sh`（人 / AI 助手 / GitHub Actions 共用，
+> 说明见 `deploy/AGENT-DEPLOY.md`；旧 `deploy/release.sh` 是它的兼容壳）。
+> 一条命令判成败：`deploy/agent-deploy.sh check`，输出末行 JSON 的 `ok` 为 `true` 才算正常。
 
 > 📌 2026-10-26 起的改动请对照 `deploy/上线清单一页版-2026-10-26.md`（含三个坑：
 > 只 restart 不 build 无效、build 了不 `migrate deploy` 仍 500、版本自检命令）。
