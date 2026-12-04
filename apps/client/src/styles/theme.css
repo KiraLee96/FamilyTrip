@@ -4197,7 +4197,18 @@ p {
   margin-bottom: 10px;
 }
 
-/* 画布可视区：等比缩放后装进弹层，超出裁掉（画布本身仍按 750 逻辑宽绘制） */
+/*
+ * 预览滚动区（2026-12-04 反馈 #18：生成的长图无法上下滑动查看）。
+ * 头部与底部操作按钮固定，中间内容整体滚动 —— 长图比弹层高时也能滑到底。
+ * max-height 与 .sheet 的 92vh 配合：先按内容撑开，撑不下时在这里滚动。
+ */
+.poster-sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 62vh;
+}
+
+/* 画布可视区：等比缩放后装进弹层（画布本身仍按 750 逻辑宽绘制；高度交给滚动区） */
 .poster-sheet__canvas-box {
   width: 100%;
   overflow: hidden;
@@ -4218,6 +4229,9 @@ p {
 }
 
 .poster-err {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 9px 11px;
   margin-bottom: 10px;
   border-radius: var(--radius-sm);
@@ -4225,6 +4239,27 @@ p {
   color: var(--danger, #b43a3a);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.poster-err__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 错误提示自带重试入口：不用滚到底部找「重新生成」 */
+.poster-err__retry {
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--danger, #b43a3a);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.poster-err__retry--busy {
+  opacity: 0.5;
 }
 
 /* 长图弹层底部三个按钮：文字必须单行（375 宽下三个并排，中文容易被挤成竖排） */
