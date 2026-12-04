@@ -11,13 +11,20 @@
  *   · 不出现任何邀请码 / 加入链接 —— 结束的行程只分享回忆，不招募同行者。
  *
  * 双端差异（只在这一层分流，绘制逻辑共用）：
- *   · 小程序：Taro 老式 CanvasContext + canvasToTempFilePath；
+ *   · 小程序：`<Canvas type="2d">` 同层渲染 + canvasToTempFilePath；
  *     「分享」优先 showShareImageMenu，失败降级保存相册。
  *   · H5：DOM canvas 2d + toDataURL，下载 a[download]。
  *
- * 🔴 画布必须留在可视区：小程序的 canvas 是原生组件，移出屏幕（left:-9999px）
+ * 🔴 画布必须留在可视区：小程序的 canvas 移出屏幕（left:-9999px）
  *    会出现「绘制成功但截图为空白」的已知问题，所以这里用 transform: scale
  *    等比缩到容器宽度内显示，而不是藏起来。
+ *
+ * 🔴 小程序必须用 type="2d"，不能用老版 createCanvasContext：
+ *    老版 canvas 是**原生组件**，官方限制写得很清楚 ——「不能在父级节点使用
+ *    overflow: hidden 来裁剪原生组件的显示区域」，层级也永远在最上面。
+ *    结果就是长图不认弹层的边界、也不跟着预览区滚：它一路盖住「长图已生成」
+ *    和底部三个按钮，看起来像「长图没嵌进弹层里」（2026-12-04 真机反馈 #20）。
+ *    `type="2d"` 走同层渲染，和普通节点一样被裁剪、被滚动，绘制 API 也与 H5 一致。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -132,49 +139,49 @@ export function groupByDay(items: ItineraryItem[], startDate?: string): PosterDa
   });
 }
 
-/** 小程序 CanvasContext → 统一绘制适配器 */
-interface TaroCtxLike {
-  setFillStyle(c: string): void;
-  fillRect(x: number, y: number, w: number, h: number): void;
-  setFontSize(n: number): void;
-  fillText(t: string, x: number, y: number): void;
-  measureText(t: string): { width: number };
-  setStrokeStyle(c: string): void;
-  setLineWidth(n: number): void;
-  beginPath(): void;
-  moveTo(x: number, y: number): void;
-  lineTo(x: number, y: number): void;
-  stroke(): void;
-  draw(reserve?: boolean, cb?: () => void): void;
+/**
+ * 小程序 `<Canvas type="2d">` 的节点（SelectorQuery 拿到的那个）。
+ * 只声明这里真正用到的部分：宽高、取 2d 上下文、等一帧。
+ */
+interface WeappCanvasNode {
+  width: number;
+  height: number;
+  getContext(type: '2d'): unknown;
+  requestAnimationFrame?(cb: () => void): number;
 }
 
-function taroPainter(ctx: TaroCtxLike): PosterPainter {
-  return {
-    rect: (x, y, w, h, color) => {
-      ctx.setFillStyle(color);
-      ctx.fillRect(x, y, w, h);
-    },
-    text: (content, x, y, o) => {
-      ctx.setFillStyle(o.color);
-      ctx.setFontSize(o.size);
-      ctx.fillText(content, x, y);
-    },
-    measure: (content, size) => {
-      ctx.setFontSize(size);
-      return ctx.measureText(content).width || 0;
-    },
-    line: (x1, y1, x2, y2, color, width) => {
-      ctx.setStrokeStyle(color);
-      ctx.setLineWidth(width);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-    },
-  };
+/**
+ * 等小程序的 canvas 节点出现（`type="2d"` 必须走 SelectorQuery 拿节点）。
+ * 与 H5 同理：弹层刚挂载时节点可能还没就绪，直接取会拿到 undefined。
+ */
+async function waitForWeappCanvas(timeoutMs = 2500): Promise<WeappCanvasNode> {
+  const started = Date.now();
+  for (;;) {
+    const node = await new Promise<WeappCanvasNode | null>((resolve) => {
+      Taro.createSelectorQuery()
+        .select(`#${CANVAS_ID}`)
+        .fields({ node: true, size: true }, (res) => {
+          const found = (res as { node?: WeappCanvasNode } | null | undefined)?.node;
+          resolve(found ?? null);
+        })
+        .exec();
+    });
+    if (node !== null && node !== undefined) return node;
+    if (Date.now() - started > timeoutMs) throw new Error('画布未就绪，请重试');
+    await new Promise<void>((r) => {
+      setTimeout(r, 60);
+    });
+  }
 }
 
 const FONT_STACK = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+
+/**
+ * 小程序端字体：只写通用族名。
+ * 2d canvas 的 `ctx.font` 按 CSS font 简写解析，个别机型解析不了带引号的字体栈时
+ * 会把字号一起丢掉（回落到默认 10px），长图会整张错版 —— 宁可少写族名。
+ */
+const WEAPP_FONT_STACK = 'sans-serif';
 
 /**
  * 等 H5 的真 `<canvas>` 出现。
@@ -201,8 +208,11 @@ async function waitForCanvas(timeoutMs = 2500): Promise<HTMLCanvasElement> {
   }
 }
 
-/** H5 DOM 2d → 统一绘制适配器 */
-function webPainter(ctx: CanvasRenderingContext2D): PosterPainter {
+/**
+ * 2d canvas → 统一绘制适配器（H5 的真 canvas 与小程序同层 canvas 共用）。
+ * `fontStack` 只在字体栈上有区别：小程序端见 WEAPP_FONT_STACK 的说明。
+ */
+function webPainter(ctx: CanvasRenderingContext2D, fontStack: string = FONT_STACK): PosterPainter {
   return {
     rect: (x, y, w, h, color) => {
       ctx.fillStyle = color;
@@ -210,11 +220,11 @@ function webPainter(ctx: CanvasRenderingContext2D): PosterPainter {
     },
     text: (content, x, y, o) => {
       ctx.fillStyle = o.color;
-      ctx.font = `${o.bold === true ? 'bold ' : ''}${o.size}px ${FONT_STACK}`;
+      ctx.font = `${o.bold === true ? 'bold ' : ''}${o.size}px ${fontStack}`;
       ctx.fillText(content, x, y);
     },
     measure: (content, size, bold) => {
-      ctx.font = `${bold === true ? 'bold ' : ''}${size}px ${FONT_STACK}`;
+      ctx.font = `${bold === true ? 'bold ' : ''}${size}px ${fontStack}`;
       return ctx.measureText(content).width;
     },
     line: (x1, y1, x2, y2, color, width) => {
@@ -345,18 +355,30 @@ export function TripPosterSheet({
       );
 
       if (IS_WEAPP) {
-        const ctx = Taro.createCanvasContext(CANVAS_ID) as unknown as TaroCtxLike;
-        drawPoster(taroPainter(ctx), data);
-        // 等 draw 真正落盘再导出，否则截到半张白图；回调不回来时最多等 3 秒
-        await withTimeout(
-          new Promise<void>((resolve) => {
-            ctx.draw(false, () => resolve());
-          }),
-          3000,
-        ).catch(() => undefined);
+        const node = await waitForWeappCanvas();
+        // 2d canvas 的绘制坐标系由 node.width/height（像素）决定，CSS 只影响显示，
+        // 所以这里保持 750 逻辑宽（与 H5 的坐标系一致），外层用 transform 缩给用户看。
+        node.width = POSTER_WIDTH;
+        node.height = height;
+        const ctx = node.getContext('2d') as CanvasRenderingContext2D | null;
+        if (ctx === null) throw new Error('当前环境不支持画布导出');
+        drawPoster(webPainter(ctx, WEAPP_FONT_STACK), data);
+        // 2d canvas 是同步绘制，但仍等一帧再截图：个别机型立刻截图会拿到空白
+        // （老版 ctx.draw 回调不回来的那批机型，症状一样）
+        await new Promise<void>((resolve) => {
+          if (typeof node.requestAnimationFrame === 'function') {
+            node.requestAnimationFrame(() => resolve());
+          } else {
+            setTimeout(resolve, 30);
+          }
+        });
         const res = await withTimeout(
           Taro.canvasToTempFilePath({
-            canvasId: CANVAS_ID,
+            canvas: node as unknown as NonNullable<
+              Parameters<typeof Taro.canvasToTempFilePath>[0]['canvas']
+            >,
+            x: 0,
+            y: 0,
             width: POSTER_WIDTH,
             height,
             destWidth: POSTER_WIDTH,
@@ -614,8 +636,9 @@ export function TripPosterSheet({
                         所以属性给 750×H，样式给 width:100%/height:auto，浏览器自动等比缩放
                         —— 不需要算 scale，也不会算错（此前就是按 windowWidth 猜 334，
                         而容器实测只有 274，右边 60px 被裁）。
-                  · 小程序：原生组件的绘制坐标系跟随 style 尺寸，所以内部必须保持 750px，
-                        外层用 transform 缩放。
+                  · 小程序：`type="2d"` 走同层渲染（见文件头），绘制坐标系同样由
+                        node.width/height 决定；这里用 style 给 750px + transform 缩放，
+                        和 H5 一样只影响显示，导出尺寸仍按 750 逻辑宽。
               */}
               <View
                 className="poster-sheet__canvas-box"
@@ -634,6 +657,7 @@ export function TripPosterSheet({
                   }
                 >
                   <Canvas
+                    type="2d"
                     canvasId={CANVAS_ID}
                     id={CANVAS_ID}
                     style={
