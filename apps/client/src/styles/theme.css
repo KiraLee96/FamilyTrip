@@ -4208,7 +4208,12 @@ p {
   max-height: 62vh;
 }
 
-/* 画布可视区：等比缩放后装进弹层（画布本身仍按 750 逻辑宽绘制；高度交给滚动区） */
+/*
+ * 画布可视区：等比缩放后装进弹层（画布本身仍按 750 逻辑宽绘制；高度交给滚动区）。
+ * 🔴 这里的 overflow: hidden 只对小程序生效于 `type="2d"` 同层渲染的画布；
+ *    老版 canvas 是原生组件，官方限制「不能用父级 overflow 裁剪」，长图会盖住
+ *    底部按钮（2026-12-04 真机反馈 #20，见 TripPosterSheet 文件头）。
+ */
 .poster-sheet__canvas-box {
   width: 100%;
   overflow: hidden;
