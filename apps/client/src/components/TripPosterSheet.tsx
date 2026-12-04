@@ -20,8 +20,8 @@
  *    等比缩到容器宽度内显示，而不是藏起来。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Canvas, Input, Text, View } from '@tarojs/components';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, Input, ScrollView, Text, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
@@ -311,13 +311,22 @@ export function TripPosterSheet({
   }, []);
 
   // 数据到位后算高度
-  useEffect(() => {
-    if (t === undefined || q.loading) return;
+  /**
+   * 长图实际高度（数据变化后重算）。画布尺寸、导出尺寸都以它为准。
+   * 🔴 不能直接用初始 state（1200）画：数据比初始估值长时，会把长图底部截掉。
+   */
+  const neededHeight = useMemo(() => {
+    if (t === undefined) return 0;
     const { data } = buildPosterData(t.title, '', '', items, t.startDate ?? undefined);
-    setHeight(estimateHeight(data));
+    return estimateHeight(data);
+  }, [t, items]);
+
+  useEffect(() => {
+    if (neededHeight === 0) return;
+    setHeight(neededHeight);
     drewRef.current = false;
     setImagePath('');
-  }, [t, q.loading, items]);
+  }, [neededHeight]);
 
   /** 执行绘制 + 导出图片 */
   const render = useCallback(async () => {
@@ -389,9 +398,12 @@ export function TripPosterSheet({
 
   // 数据就绪后自动生成一次
   useEffect(() => {
-    if (t === undefined || q.loading || drewRef.current) return;
+    if (t === undefined || q.loading || neededHeight === 0) return;
+    // 高度还没同步到画布前先不画，否则会按初始 1200 的高度绘制，长图底部被截掉
+    if (height !== neededHeight) return;
+    if (drewRef.current) return;
     void render();
-  }, [t, q.loading, render]);
+  }, [t, q.loading, height, neededHeight, render]);
 
   /** 弹一句说明；弹窗不可用时退回 toast，保证「一定有反馈」 */
   const notice = async (title: string, content: string): Promise<void> => {
@@ -555,68 +567,84 @@ export function TripPosterSheet({
           <Loading text="正在整理行程…" />
         ) : (
           <>
-            <Text className="sheet__hint poster-hint">
-              仅含行程安排，不含邀请码 —— 未完成也能分享计划
-            </Text>
-
-            {/* 封面标题可自定义（2026-11-19）；留空则回退行程原标题 */}
-            <View className="field poster-title-field">
-              <Text className="field__label">封面标题</Text>
-              <Input
-                className="input"
-                value={coverTitle}
-                onInput={(e) => setTitle(e.detail.value)}
-                placeholder="给这张长图起个标题"
-                maxlength={40}
-              />
-            </View>
-
+            {/*
+              生成失败：提示放在滚动区之外，保证「错误原因 + 重新生成」始终可见，
+              不会因为长图把弹层撑高而被推到看不见的地方。
+            */}
             {err !== '' ? (
               <View className="poster-err">
-                <Text>{err}</Text>
+                <Text className="poster-err__text">{err}</Text>
+                <View
+                  className={`poster-err__retry${busy ? ' poster-err__retry--busy' : ''}`}
+                  onClick={busy ? undefined : () => void render()}
+                >
+                  重新生成
+                </View>
               </View>
             ) : null}
 
             {/*
-              画布本身就是预览 —— 不再额外渲染一张 <Image>。
-              🔴 此前 canvas + 导出图片各显示一份，用户看到「两张一模一样的图」，
-                 像出了 bug（2026-10-27 验收截图发现）。
-
-              两端尺寸策略不同（画布坐标系的行为差异，不是风格差异）：
-                · H5：canvas 的绘制坐标系由 width/height **属性**决定，CSS 只影响显示。
-                      所以属性给 750×H，样式给 width:100%/height:auto，浏览器自动等比缩放
-                      —— 不需要算 scale，也不会算错（此前就是按 windowWidth 猜 334，
-                      而容器实测只有 274，右边 60px 被裁）。
-                · 小程序：原生组件的绘制坐标系跟随 style 尺寸，所以内部必须保持 750px，
-                      外层用 transform 缩放。
+              预览区可上下滚动（2026-12-04 反馈 #18：长图滑不动）。
+              头部与底部按钮固定，只有中间内容滚动 —— 长图再长也能滑到底看到完整内容。
             */}
-            <View
-              className="poster-sheet__canvas-box"
-              style={IS_WEAPP ? { height: height * scale + 2 } : undefined}
-            >
-              <View
-                style={
-                  IS_WEAPP
-                    ? {
-                        width: `${POSTER_WIDTH}px`,
-                        height: `${height}px`,
-                        transform: `scale(${scale})`,
-                        transformOrigin: 'top left',
-                      }
-                    : { width: '100%' }
-                }
-              >
-                <Canvas
-                  canvasId={CANVAS_ID}
-                  id={CANVAS_ID}
-                  style={
-                    IS_WEAPP
-                      ? { width: `${POSTER_WIDTH}px`, height: `${height}px` }
-                      : { width: '100%', height: 'auto', display: 'block' }
-                  }
+            <ScrollView scrollY className="poster-sheet__body">
+              <Text className="sheet__hint poster-hint">
+                仅含行程安排，不含邀请码 —— 未完成也能分享计划
+              </Text>
+
+              {/* 封面标题可自定义（2026-11-19）；留空则回退行程原标题 */}
+              <View className="field poster-title-field">
+                <Text className="field__label">封面标题</Text>
+                <Input
+                  className="input"
+                  value={coverTitle}
+                  onInput={(e) => setTitle(e.detail.value)}
+                  placeholder="给这张长图起个标题"
+                  maxlength={40}
                 />
               </View>
-            </View>
+
+              {/*
+                画布本身就是预览 —— 不再额外渲染一张 <Image>。
+                🔴 此前 canvas + 导出图片各显示一份，用户看到「两张一模一样的图」，
+                   像出了 bug（2026-10-27 验收截图发现）。
+
+                两端尺寸策略不同（画布坐标系的行为差异，不是风格差异）：
+                  · H5：canvas 的绘制坐标系由 width/height **属性**决定，CSS 只影响显示。
+                        所以属性给 750×H，样式给 width:100%/height:auto，浏览器自动等比缩放
+                        —— 不需要算 scale，也不会算错（此前就是按 windowWidth 猜 334，
+                        而容器实测只有 274，右边 60px 被裁）。
+                  · 小程序：原生组件的绘制坐标系跟随 style 尺寸，所以内部必须保持 750px，
+                        外层用 transform 缩放。
+              */}
+              <View
+                className="poster-sheet__canvas-box"
+                style={IS_WEAPP ? { height: height * scale + 2 } : undefined}
+              >
+                <View
+                  style={
+                    IS_WEAPP
+                      ? {
+                          width: `${POSTER_WIDTH}px`,
+                          height: `${height}px`,
+                          transform: `scale(${scale})`,
+                          transformOrigin: 'top left',
+                        }
+                      : { width: '100%' }
+                  }
+                >
+                  <Canvas
+                    canvasId={CANVAS_ID}
+                    id={CANVAS_ID}
+                    style={
+                      IS_WEAPP
+                        ? { width: `${POSTER_WIDTH}px`, height: `${height}px` }
+                        : { width: '100%', height: 'auto', display: 'block' }
+                    }
+                  />
+                </View>
+              </View>
+            </ScrollView>
 
             {imagePath !== '' && !busy ? (
               <Text className="poster-done">
