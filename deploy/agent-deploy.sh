@@ -156,15 +156,30 @@ ensure_clean() {
 }
 
 # pm2 里叫 family-trip 的进程数；-1 表示输出读不懂。
-# 只做字符串计数、不调 node：2G 机器上少一次运行时开销，也避开管道喂 stdin 的老坑。
+# 🔴 不能拿 grep 数 `"name":"family-trip"`：jlist 的每个进程对象里 name 会出现两次
+#    （根节点 + pm2_env），一个进程会被数成 2，脚本就误报 DUPLICATE_PROCESS
+#    （2026-12-04 生产首发实测：只有 1 个进程却报「有 2 个」）。
+#    这里交给 node 解析 JSON，进程名走环境变量传，避开嵌套引号。
 pm2_count() {
   local out n
-  if ! out="$(pm2 jlist 2>/dev/null)" || [[ -z "${out}" ]] || ! printf '%s' "${out}" | grep -q '"name"'; then
+  if ! out="$(pm2 jlist 2>/dev/null)" || [[ -z "${out}" ]]; then
     printf '%s' '-1'
     return 0
   fi
-  n="$(printf '%s' "${out}" | grep -o "\"name\":\"${PM2_NAME}\"" | wc -l | tr -d ' ')"
-  printf '%s' "${n:-0}"
+  n="$(printf '%s' "${out}" | PM2_NAME="${PM2_NAME}" "${NODE_BIN}" -e '
+    let s = "";
+    process.stdin.on("data", (d) => { s += d; });
+    process.stdin.on("end", () => {
+      try {
+        const list = JSON.parse(s);
+        process.stdout.write(String(list.filter((p) => p && p.name === process.env.PM2_NAME).length));
+      } catch {
+        process.stdout.write("-1");
+      }
+    });
+  ' 2>/dev/null || true)"
+  [[ "${n}" =~ ^[0-9]+$ ]] || n="-1"
+  printf '%s' "${n}"
 }
 
 wait_health() {
