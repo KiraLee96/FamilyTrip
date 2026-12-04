@@ -1,0 +1,42 @@
+{
+  "prefix": "after",
+  "dist": "/tmp/ftqa/dist-mem-after",
+  "scenarios": {
+    "recovered": {
+      "annualSectionFound": true,
+      "text": "年度规划 把想去的地方，排进一年的行程里 2026 2025 2026 2027 1 计划出行（次） 0 心愿（条） 1 已实现 年度备忘 还没有写，记下这一年的出行心愿吧 ✏️ 出行日历 2026 年 1 1月 2 2月 3 3月 4 4月 5 5月 6 6月 7 7月 8 8月 9 9月 10 10月 11 11月 12 12月 12 月 · 0 个行程 这个月还没有安排 心愿池 2026 年 · 0 条 去心愿池 › 全部 我的 待规划 已规划 ✨ 这个筛选下还没有心愿 年度回忆 · 2026 📅 年度回忆 · 2026 快照不可变 💰 花销汇总 ¥12345.00 CNY 住宿 ¥8000.00 交通 ¥4345.00 📷照片 42 张 · 生成于 2026-12-03",
+      "calls": [
+        "GET /trips",
+        "GET /wishes",
+        "GET /families",
+        "GET /families",
+        "GET /families/100",
+        "GET /memories?familyId=100&type=ANNUAL&year=2026",
+        "GET /families",
+        "GET /memories?familyId=200&type=ANNUAL&year=2026",
+        "GET /memories/m1"
+      ],
+      "screenshot": "after-stale-recovered.png"
+    },
+    "persistent": {
+      "annualSectionFound": true,
+      "text": "年度规划 把想去的地方，排进一年的行程里 2026 2025 2026 2027 1 计划出行（次） 0 心愿（条） 1 已实现 年度备忘 还没有写，记下这一年的出行心愿吧 ✏️ 出行日历 2026 年 1 1月 2 2月 3 3月 4 4月 5 5月 6 6月 7 7月 8 8月 9 9月 10 10月 11 11月 12 12月 12 月 · 0 个行程 这个月还没有安排 心愿池 2026 年 · 0 条 去心愿池 › 全部 我的 待规划 已规划 ✨ 这个筛选下还没有心愿 年度回忆 · 2026 资源不存在（code 4040） 重试",
+      "calls": [
+        "GET /trips",
+        "GET /wishes",
+        "GET /families",
+        "GET /families",
+        "GET /families/100",
+        "GET /memories?familyId=100&type=ANNUAL&year=2026",
+        "GET /families",
+        "GET /memories?familyId=200&type=ANNUAL&year=2026"
+      ],
+      "screenshot": "after-persistent-404.png"
+    }
+  },
+  "consoleErrors": [
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
+}
