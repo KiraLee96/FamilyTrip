@@ -658,7 +658,8 @@ export function TripPosterSheet({
                 >
                   <Canvas
                     type="2d"
-                    canvasId={CANVAS_ID}
+                    // type="2d" 只需要 id，canvas-id 是老版接口的入口，两者别同时给
+                    canvasId={IS_WEAPP ? undefined : CANVAS_ID}
                     id={CANVAS_ID}
                     style={
                       IS_WEAPP
