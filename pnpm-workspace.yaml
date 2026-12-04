@@ -12,7 +12,9 @@ allowBuilds:
   prisma: true
   # 以下 6 个属于 Taro 小程序侧依赖：服务器只构建 server，本地 taro build 已实证
   # 不依赖它们的 postinstall（原生模块走 optionalDependencies 的 prebuilt 二进制）。
-  # 显式记 false = 已审阅并拒绝执行，pnpm 不再报错，也不跑第三方脚本。
+  # 显式记 false = 已审阅并拒绝执行，不跑第三方脚本。
+  # ⚠️ 只写 false 并不会让 install 通过：pnpm 11 的 strictDepBuilds 仍会因「被拒绝的
+  # 构建」报 ERR_PNPM_IGNORED_BUILDS，所以仓库根 .npmrc 里把它降级为警告（2026-12-04 生产发布踩到）。
   '@parcel/watcher': false
   '@swc/core': false
   '@tarojs/binding': false
