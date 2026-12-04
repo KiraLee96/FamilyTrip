@@ -11,13 +11,20 @@
  *   · 不出现任何邀请码 / 加入链接 —— 结束的行程只分享回忆，不招募同行者。
  *
  * 双端差异（只在这一层分流，绘制逻辑共用）：
- *   · 小程序：Taro 老式 CanvasContext + canvasToTempFilePath；
- *     「分享」优先 showShareImageMenu，失败降级保存相册。
+ *   · 小程序：Canvas type="2d"（同层渲染）+ SelectorQuery 取画布节点 +
+ *     canvasToTempFilePath({ canvas })；「分享」优先 showShareImageMenu，失败降级保存相册。
  *   · H5：DOM canvas 2d + toDataURL，下载 a[download]。
+ *   · 绘制适配器两端共用 webPainter（两种 2d 画布都提供标准 CanvasRenderingContext2D），
+ *     只有字体栈按端分开。
  *
- * 🔴 画布必须留在可视区：小程序的 canvas 是原生组件，移出屏幕（left:-9999px）
- *    会出现「绘制成功但截图为空白」的已知问题，所以这里用 transform: scale
- *    等比缩到容器宽度内显示，而不是藏起来。
+ * 🔴 小程序画布必须是 type="2d"：老版 createCanvasContext 画布是原生组件，微信明确
+ *    不支持用父级 overflow:hidden 裁剪，层级也永远最高 —— 长图会画到弹层外面、
+ *    盖住底部「重新生成 / 分享 / 保存」（2026-12-04 反馈 #20）。同层渲染的 2d 画布
+ *    是普通节点，才能被预览区裁住并跟着 scroll-view 一起滚动。
+ *
+ * 🔴 画布必须留在可视区：canvas 移出屏幕（left:-9999px）会出现「绘制成功但截图
+ *    为空白」的已知问题，所以这里用 transform: scale 等比缩到容器宽度内显示，
+ *    而不是藏起来。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -73,9 +80,9 @@ function canUseShareImageMenu(): boolean {
 
 /**
  * 给异步操作加超时。
- * 🔴 个别基础库在弹层刚出现时 `ctx.draw` 的回调不回来，此前会永远停在
+ * 🔴 个别基础库在弹层刚出现时导出的回调不回来，此前会永远停在
  * 「生成中…」：三个按钮全灰、点了没反应，正是反馈里「操作无响应」的一种形态。
- * 超时后不再干等，直接尝试导出；真导出失败会落到明确提示。
+ * 超时后不再干等，落到明确提示 + 「重新生成」入口。
  */
 function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -132,49 +139,9 @@ export function groupByDay(items: ItineraryItem[], startDate?: string): PosterDa
   });
 }
 
-/** 小程序 CanvasContext → 统一绘制适配器 */
-interface TaroCtxLike {
-  setFillStyle(c: string): void;
-  fillRect(x: number, y: number, w: number, h: number): void;
-  setFontSize(n: number): void;
-  fillText(t: string, x: number, y: number): void;
-  measureText(t: string): { width: number };
-  setStrokeStyle(c: string): void;
-  setLineWidth(n: number): void;
-  beginPath(): void;
-  moveTo(x: number, y: number): void;
-  lineTo(x: number, y: number): void;
-  stroke(): void;
-  draw(reserve?: boolean, cb?: () => void): void;
-}
-
-function taroPainter(ctx: TaroCtxLike): PosterPainter {
-  return {
-    rect: (x, y, w, h, color) => {
-      ctx.setFillStyle(color);
-      ctx.fillRect(x, y, w, h);
-    },
-    text: (content, x, y, o) => {
-      ctx.setFillStyle(o.color);
-      ctx.setFontSize(o.size);
-      ctx.fillText(content, x, y);
-    },
-    measure: (content, size) => {
-      ctx.setFontSize(size);
-      return ctx.measureText(content).width || 0;
-    },
-    line: (x1, y1, x2, y2, color, width) => {
-      ctx.setStrokeStyle(color);
-      ctx.setLineWidth(width);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-    },
-  };
-}
-
-const FONT_STACK = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+const FONT_STACK = IS_WEAPP
+  ? '"PingFang SC", "Microsoft YaHei", sans-serif'
+  : '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
 
 /**
  * 等 H5 的真 `<canvas>` 出现。
@@ -186,7 +153,7 @@ const FONT_STACK = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
  *         表现为「画布未就绪」。
  *    所以这里轮询等它出现，而不是假设 DOM 已完备。
  */
-async function waitForCanvas(timeoutMs = 2500): Promise<HTMLCanvasElement> {
+async function waitForH5Canvas(timeoutMs = 2500): Promise<HTMLCanvasElement> {
   const started = Date.now();
   for (;;) {
     const host = document.getElementById(CANVAS_ID);
@@ -201,7 +168,44 @@ async function waitForCanvas(timeoutMs = 2500): Promise<HTMLCanvasElement> {
   }
 }
 
-/** H5 DOM 2d → 统一绘制适配器 */
+/**
+ * 微信小程序同层渲染的 Canvas 2d 节点。
+ * 只用到标准 2d 画布的三个成员，所以按最小接口声明；导出时再转成
+ * `canvasToTempFilePath` 形参要求的 Taro `Canvas` 类型（微信 Canvas 实例）。
+ */
+interface WeappCanvasNode {
+  width: number;
+  height: number;
+  getContext(type: '2d'): CanvasRenderingContext2D | null;
+}
+
+/**
+ * 等小程序 Canvas 2d 节点出现。
+ * ============================================================================
+ * 🔴 type="2d" 的画布必须先用 SelectorQuery 拿到节点，再 `node.width/height`
+ *    设缓冲区、`node.getContext('2d')` 绘制；导出也要传节点而不是 canvasId。
+ *    节点要等 Taro 完成挂载，首次 effect 里不一定拿得到，所以轮询等待。
+ */
+async function waitForWeappCanvas(timeoutMs = 2500): Promise<WeappCanvasNode> {
+  const started = Date.now();
+  for (;;) {
+    const node = await new Promise<WeappCanvasNode | null>((resolve) => {
+      Taro.createSelectorQuery()
+        .select(`#${CANVAS_ID}`)
+        .fields({ node: true })
+        .exec((res?: Array<{ node?: WeappCanvasNode } | null>) => {
+          resolve(res?.[0]?.node ?? null);
+        });
+    });
+    if (node !== null) return node;
+    if (Date.now() - started > timeoutMs) throw new Error('画布未就绪，请重试');
+    await new Promise<void>((r) => {
+      setTimeout(r, 60);
+    });
+  }
+}
+
+/** 2d 画布 → 统一绘制适配器（小程序同层画布 / H5 DOM canvas 共用） */
 function webPainter(ctx: CanvasRenderingContext2D): PosterPainter {
   return {
     rect: (x, y, w, h, color) => {
@@ -345,18 +349,19 @@ export function TripPosterSheet({
       );
 
       if (IS_WEAPP) {
-        const ctx = Taro.createCanvasContext(CANVAS_ID) as unknown as TaroCtxLike;
-        drawPoster(taroPainter(ctx), data);
-        // 等 draw 真正落盘再导出，否则截到半张白图；回调不回来时最多等 3 秒
-        await withTimeout(
-          new Promise<void>((resolve) => {
-            ctx.draw(false, () => resolve());
-          }),
-          3000,
-        ).catch(() => undefined);
+        const node = await waitForWeappCanvas();
+        // 缓冲区仍按 750 逻辑宽 × 实际高度，导出尺寸与老版画布一致（验收要求）
+        node.width = POSTER_WIDTH;
+        node.height = height;
+        const ctx = node.getContext('2d');
+        if (ctx === null) throw new Error('当前环境不支持画布导出');
+        // 同层渲染的 2d 画布提供标准 CanvasRenderingContext2D，与 H5 共用一份绘制适配器
+        drawPoster(webPainter(ctx), data);
         const res = await withTimeout(
           Taro.canvasToTempFilePath({
-            canvasId: CANVAS_ID,
+            canvas: node as unknown as Taro.Canvas,
+            x: 0,
+            y: 0,
             width: POSTER_WIDTH,
             height,
             destWidth: POSTER_WIDTH,
@@ -366,7 +371,7 @@ export function TripPosterSheet({
         );
         setImagePath(res.tempFilePath);
       } else {
-        const el = await waitForCanvas();
+        const el = await waitForH5Canvas();
         // 2x 渲染，手机上看字更实（750 逻辑宽 → 1500 物理像素）
         const dpr = 2;
         el.width = POSTER_WIDTH * dpr;
@@ -614,8 +619,9 @@ export function TripPosterSheet({
                         所以属性给 750×H，样式给 width:100%/height:auto，浏览器自动等比缩放
                         —— 不需要算 scale，也不会算错（此前就是按 windowWidth 猜 334，
                         而容器实测只有 274，右边 60px 被裁）。
-                  · 小程序：原生组件的绘制坐标系跟随 style 尺寸，所以内部必须保持 750px，
-                        外层用 transform 缩放。
+                  · 小程序：用 type="2d" 同层画布，缓冲区在 render 里按 750×H 设置，
+                        style 也保持 750×H，外层 transform 等比缩放。老版原生画布不认
+                        overflow:hidden，长图会盖住弹层底部按钮（反馈 #20）。
               */}
               <View
                 className="poster-sheet__canvas-box"
@@ -634,7 +640,8 @@ export function TripPosterSheet({
                   }
                 >
                   <Canvas
-                    canvasId={CANVAS_ID}
+                    type={IS_WEAPP ? '2d' : undefined}
+                    canvasId={IS_WEAPP ? undefined : CANVAS_ID}
                     id={CANVAS_ID}
                     style={
                       IS_WEAPP

@@ -1,0 +1,81 @@
+{
+  "prefix": "after",
+  "dist": "/tmp/ftqa/dist-contain-after",
+  "consoleErrors": [],
+  "opened": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "sheet": {
+      "top": 202,
+      "bottom": 844,
+      "height": 642,
+      "overflow": "hidden",
+      "scrollHeight": 642,
+      "clientHeight": 642
+    },
+    "buttons": [
+      {
+        "text": "✏️ 重新生成",
+        "cx": 101,
+        "cy": 813,
+        "top": 796,
+        "bottom": 830,
+        "width": 87,
+        "height": 34,
+        "inViewport": true,
+        "inSheet": true,
+        "hitTest": true
+      },
+      {
+        "text": "📤 分享",
+        "cx": 195,
+        "cy": 813,
+        "top": 796,
+        "bottom": 830,
+        "width": 85,
+        "height": 34,
+        "inViewport": true,
+        "inSheet": true,
+        "hitTest": true
+      },
+      {
+        "text": "⬇️ 保存",
+        "cx": 289,
+        "cy": 813,
+        "top": 796,
+        "bottom": 830,
+        "width": 87,
+        "height": 34,
+        "inViewport": true,
+        "inSheet": true,
+        "hitTest": true
+      }
+    ],
+    "generated": true,
+    "error": "",
+    "bodyText": "威海看海 2026/12/01 - 12/05 · 5 天 › 返回行程列表 威海看海 📅 2026/12/01 - 12/05 · 5 天 🕐 Asia/Shanghai 已计划 ❤️ 关联心愿 (0) ＋ 关联心愿 暂无关联心愿，可从家庭心愿池勾选加入 👨‍👩‍👧 3 人同行 Kira、妈妈、爸爸 行程管理 › 📤 分享行程长图 🔗 邀请同行人 ✏️ 编辑行程 🗑️ 删除行程 ＋ 再建一场 行程 清单 花销 照片 回忆 🗺️ 路线预览（0 个标记） 安排还没有标记地点，编辑安排可地图选点 🗺️ 安排还没有标记地点，编辑安排可地图选点 第1天 （12/01）周二 · 3 "
+  },
+  "saveTap": {
+    "reachable": true,
+    "toast": "已开始下载",
+    "downloads": [
+      {
+        "download": "威海看海-行程长图.png",
+        "hrefLen": 514594
+      }
+    ]
+  },
+  "shareTap": {
+    "reachable": true,
+    "text": "当前浏览器不能直接分享长图\n可以先把长图保存下来，再发给微信好友。\n知道了\n保存图片",
+    "modal": true,
+    "downloads": [
+      {
+        "download": "威海看海-行程长图.png",
+        "hrefLen": 514594
+      }
+    ]
+  }
+}

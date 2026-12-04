@@ -1,0 +1,136 @@
+{
+  "prefix": "after",
+  "dist": "/tmp/ftqa/dist-contain-after",
+  "posterPixelHeight": 5308,
+  "posterRegenerated": 0,
+  "opened": {
+    "found": true,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "box": {
+      "top": 346,
+      "bottom": 1312,
+      "height": 966,
+      "clientHeight": 964,
+      "scrollHeight": 964,
+      "overflowY": "hidden"
+    },
+    "canvas": {
+      "top": 347,
+      "bottom": 1311,
+      "height": 964,
+      "width": 272
+    },
+    "clip": {
+      "fromScroller": true,
+      "top": 242,
+      "bottom": 766,
+      "height": 523,
+      "scrollTop": 0,
+      "clientHeight": 523,
+      "scrollHeight": 1078
+    },
+    "visibleHeight": 418,
+    "visibleFraction": 0.434,
+    "bottomVisible": false,
+    "topVisible": true,
+    "error": "",
+    "generated": true
+  },
+  "firstWheel": {
+    "canvasMoved": -500,
+    "scrollTopBefore": 0,
+    "scrollTopAfter": 500
+  },
+  "afterFirstWheel": {
+    "found": true,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "box": {
+      "top": -154,
+      "bottom": 812,
+      "height": 966,
+      "clientHeight": 964,
+      "scrollHeight": 964,
+      "overflowY": "hidden"
+    },
+    "canvas": {
+      "top": -153,
+      "bottom": 811,
+      "height": 964,
+      "width": 272
+    },
+    "clip": {
+      "fromScroller": true,
+      "top": 242,
+      "bottom": 766,
+      "height": 523,
+      "scrollTop": 500,
+      "clientHeight": 523,
+      "scrollHeight": 1078
+    },
+    "visibleHeight": 523,
+    "visibleFraction": 0.543,
+    "bottomVisible": false,
+    "topVisible": false,
+    "error": "",
+    "generated": true
+  },
+  "afterScrollBottom": {
+    "found": true,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "box": {
+      "top": -208,
+      "bottom": 758,
+      "height": 966,
+      "clientHeight": 964,
+      "scrollHeight": 964,
+      "overflowY": "hidden"
+    },
+    "canvas": {
+      "top": -207,
+      "bottom": 757,
+      "height": 964,
+      "width": 272
+    },
+    "clip": {
+      "fromScroller": true,
+      "top": 242,
+      "bottom": 766,
+      "height": 523,
+      "scrollTop": 554,
+      "clientHeight": 523,
+      "scrollHeight": 1078
+    },
+    "visibleHeight": 515,
+    "visibleFraction": 0.534,
+    "bottomVisible": true,
+    "topVisible": false,
+    "error": "",
+    "generated": true
+  },
+  "errorState": {
+    "text": "长图没有生成成功，请点「重新生成」再试一次。 重新生成",
+    "hasRetryInBox": true,
+    "retryHitTest": true,
+    "bodyText": "威海看海 2026/12/01 - 12/05 · 5 天 › 返回行程列表 威海看海 📅 2026/12/01 - 12/05 · 5 天 🕐 Asia/Shanghai 已计划 ❤️ 关联心愿 (0) ＋ 关联心愿 暂无关联心愿，可从家庭心愿池勾选加入 👨‍👩‍👧 3 人同行 Kira、妈妈、爸爸 行程管理 › 📤 分享行程长图 🔗 邀请同行人 ✏️ 编辑行程 🗑️ 删除行程 ＋ 再建一场 行程 清单 花销 照片 回忆 🗺️ 路线预览（0 个标记） 安排还没有标记地点，编辑安排可地图选点 🗺️ 安排还没有标记地点，编辑安排可地图选点 第1天 （12/01）周二 · 5 项安排 07:30-08:20 酒店早餐 ✏️ 🗑️ 🚗 自驾 📍 环海路 09:00-11:30 海边栈道散步 · 喂海鸥 ✏️ 🗑️ 🚶 步行 📍 环海路 12:00-13:30 渔港"
+  },
+  "retryClick": "inErrorBox",
+  "retrySucceeded": true,
+  "summary": {
+    "posterComplete": true,
+    "firstRenderComplete": true,
+    "previewScrollable": true,
+    "bottomReachable": true,
+    "errorShown": true,
+    "retryInErrorBox": true,
+    "retrySucceeded": true
+  }
+}
