@@ -18,7 +18,7 @@
  *   · 预算卡只呈现已花费与分类占比（ExpenseSummary），不虚构总预算
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import { Link } from '../nav/Link';
@@ -51,6 +51,21 @@ export function HomePage() {
     [],
   );
 
+  /**
+   * tab 页驻留缓存：总览页只会挂载一次，从行程详情删掉行程再切回来时不会重拉，
+   * 已删行程仍留在「下一站」主卡、月份时间轴与预算卡里（issue #24）。
+   * 与「行程 / 规划 / 心愿池」同口径：每次重新显示都刷新，首挂载跳过（首帧已有请求）。
+   * 刷新失败时 useAsync 会置 error，页面落到 ErrorBox + 重试，不把过期列表留在屏幕上。
+   */
+  const shownRef = useRef(false);
+  Taro.useDidShow(() => {
+    if (!shownRef.current) {
+      shownRef.current = true;
+      return;
+    }
+    tripsQ.reload();
+  });
+
   // http 模式且未拿到登录态：bootstrap 静默登录失败，给手动重试入口。
   // 声明放在各早退分支之前——加载/错误/空态时登录卡片同样要可见
   const loginPending = DATA_SOURCE === 'http' && me === undefined;
@@ -72,7 +87,9 @@ export function HomePage() {
     </View>
   ) : null;
 
-  if (tripsQ.loading)
+  // 首次取数（还没有数据）才整页 Loading；useDidShow 触发的静默刷新继续渲染旧内容，
+  // 避免每次切回总览都闪一下 Loading、把心愿便签 / 最近回忆一起卸载重拉。
+  if (tripsQ.loading && tripsQ.data === undefined)
     return (
       <>
         {sessionCard}
