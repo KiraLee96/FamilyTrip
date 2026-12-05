@@ -1,0 +1,49 @@
+{
+  "mode": "after",
+  "dist": "/tmp/trip-tag/fix-dist",
+  "scenarios": {
+    "main": {
+      "homeBefore": "旅行管家AllInOne 全家的下一站，从这里翻开 👤 2026 下一站 青岛 出发 青岛 46 天后出发 01/20 出发日期 2 人 同行 查看行程 › 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 💰 预算概览 青岛看海 💰 已花费 / 总预算 ¥0/ 待定 还没有记账 查看账本 › 心愿便签 全家想去的地方 全部心愿 › 去海边看日出 待规划 ❤️0 📷 最近回忆 回忆墙 › 🖼️ 回忆墙还空着 在行程里传几张照片，这里会自动长出回忆 📷 上传照片 ＋",
+      "monthDotBefore": 1,
+      "afterDelete": "行程手账 每一次出发，都值得好好安排 0 程 全部 2025 2026 2027 即将出行 ✨ 没有即将到来的行程 ＋ 新增行程",
+      "homeAfter": "旅行管家AllInOne 全家的下一站，从这里翻开 👤 2026 下一站 还没有安排 点右下角的加号，把全家的第一个行程排上日程。想去的地方，从这张卡开始。 ＋ 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 心愿便签 全家想去的地方 全部心愿 › 去海边看日出 待规划 ❤️0 📷 最近回忆 回忆墙 › 🖼️ 回忆墙还空着 在行程里传几张照片，这里会自动长出回忆 📷 上传照片 ＋",
+      "monthDotAfter": 0,
+      "deletedTripStillShown": false
+    },
+    "refreshFail": {
+      "homeBefore": "旅行管家AllInOne 全家的下一站，从这里翻开 👤 2026 下一站 青岛 出发 青岛 46 天后出发 01/20 出发日期 2 人 同行 查看行程 › 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 💰 预算概览 青岛看海 💰 已花费 / 总预算 ¥0/ 待定 还没有记账 查看账本 › 心愿便签 全家想去的地方 全部心愿 › 去海边看日出 待规划 ❤️0 📷 最近回忆 回忆墙 › 🖼️ 回忆墙还空着 在行程里传几张照片，这里会自动长出回忆 📷 上传照片 ＋",
+      "homeAfterFail": "服务开小差了，请稍后再试（code 5000） 重试",
+      "showsError": true,
+      "staleTripStillShown": false,
+      "homeAfterRetry": "旅行管家AllInOne 全家的下一站，从这里翻开 👤 2026 下一站 还没有安排 点右下角的加号，把全家的第一个行程排上日程。想去的地方，从这张卡开始。 ＋ 1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月 心愿便签 全家想去的地方 全部心愿 › 去海边看日出 待规划 ❤️0 📷 最近回忆 回忆墙 › 🖼️ 回忆墙还空着 在行程里传几张照片，这里会自动长出回忆 📷 上传照片 ＋"
+    }
+  },
+  "calls": [
+    "GET /trips",
+    "GET /families",
+    "GET /checklists/items?tripId=101&scope=SHARED",
+    "GET /expenses/summary?tripId=101",
+    "GET /wishes",
+    "GET /families",
+    "GET /families/200",
+    "GET /media/memories?familyId=200&limit=8",
+    "GET /trips/101",
+    "GET /wishes?tripId=101",
+    "GET /itineraries?tripId=101",
+    "GET /wishes?familyId=200",
+    "DELETE /trips/101",
+    "GET /trips",
+    "GET /trips",
+    "GET /trips",
+    "GET /trips",
+    "GET /families",
+    "GET /checklists/items?tripId=101&scope=SHARED",
+    "GET /expenses/summary?tripId=101",
+    "GET /wishes",
+    "GET /media/memories?familyId=200&limit=8",
+    "GET /families/200"
+  ],
+  "consoleErrors": [
+    "console: Failed to load resource: the server responded with a status of 500 (Internal Server Error)"
+  ]
+}
