@@ -4,7 +4,8 @@
  * 版式对齐 2026-10-13 设计稿（截图 4）：
  *   页头「行程手账」+ 虚线徽章「N 程」
  *   ① 年份分段筛选：全部 / 2025 / 2026 / 2027
- *   ② 「▎即将出行」：PLANNED / ONGOING 按开始日期升序，主卡样式
+ *   ② 「▎即将出行」：未结束且日期未过的行程按开始日期升序，主卡样式
+ *      （含 DRAFT：POST /trips 建的行程状态恒为 DRAFT，见 utils/constants.ts）
  *   ③ 其余行程沉底（草稿 / 已完成 / 已取消）
  *   ④ 「＋ 新增行程」虚线入口条
  */
@@ -21,7 +22,7 @@ import { Icon } from '../components/Icon';
 import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { StatusChip, dateRange } from '../components/shared';
-import { tripDisplayStatus, tripIsEnded } from '../utils/constants';
+import { tripDisplayStatus, tripIsUpcoming } from '../utils/constants';
 import { useAsync } from '../hooks/useAsync';
 import { useShareCard } from '../hooks/useShareCard';
 
@@ -33,10 +34,9 @@ function tripYear(t: Trip): number | null {
   return Number.isNaN(y) ? null : y;
 }
 
-/** 即将出行：PLANNED / ONGOING **且日期未过**（过期的显示成已完成，不再混进"即将"） */
-function isUpcoming(t: Trip): boolean {
-  if (!(t.status === 'PLANNED' || t.status === 'ONGOING')) return false;
-  return !tripIsEnded(t);
+/** 即将出行：未结束且日期未过（见 utils/constants.ts 的 tripIsUpcoming） */
+function tripSortDay(t: Trip): string {
+  return t.startDate ?? t.endDate ?? '';
 }
 
 const REST_LABEL: Partial<Record<TripStatus, string>> = {
@@ -78,9 +78,9 @@ export function TripsPage() {
 
   const list = (q.data ?? []).filter((t) => yearFilter === 'all' || tripYear(t) === yearFilter);
   const upcoming = list
-    .filter(isUpcoming)
-    .sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));
-  const rest = list.filter((t) => !isUpcoming(t));
+    .filter(tripIsUpcoming)
+    .sort((a, b) => tripSortDay(a).localeCompare(tripSortDay(b)));
+  const rest = list.filter((t) => !tripIsUpcoming(t));
 
   return (
     <PageLayout
