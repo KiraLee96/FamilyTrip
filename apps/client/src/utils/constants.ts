@@ -136,6 +136,35 @@ export function tripIsEnded(t: { status: string; endDate?: string | null }): boo
 }
 
 /**
+ * 是否属于「即将出行」。
+ * ============================================================================
+ * 口径：未结束（非 FINISHED / CANCELLED），且行程最后一天不早于今天。
+ *
+ * 🔴 为什么不能只认 PLANNED / ONGOING：
+ *    `POST /trips` 建的行程状态恒为 **DRAFT**（见 trip.service.ts 的 create），
+ *    服务端也没有「草稿转已计划」的入口。此前列表只把 PLANNED / ONGOING 算作
+ *    即将出行，于是用户明明有带未来日期的行程，行程手账的「即将出行」却是空的，
+ *    行程被沉到「更早的行程」里 —— 反馈「已有行程但即将出行无数据」的根因。
+ *    带未来日期的 DRAFT 同样是「还没出发的一趟」，必须进即将出行。
+ *
+ * 无日期时维持原口径：PLANNED / ONGOING 仍算即将出行（状态本身表达「已安排」），
+ * DRAFT 无日期则留在下方「更早的行程」（还没有可展示的出行日期）。
+ *
+ * 最后一天取 `endDate ?? startDate`：只填出发日的单日行程，过期后也不该继续挂在
+ * 即将出行里（`tripIsEnded` 只看 endDate，故此处不能直接复用它）。
+ */
+export function tripIsUpcoming(t: {
+  status: string;
+  startDate?: string | null;
+  endDate?: string | null;
+}): boolean {
+  if (t.status === 'FINISHED' || t.status === 'CANCELLED') return false;
+  const lastDay = t.endDate || t.startDate;
+  if (lastDay) return lastDay >= todayYmd();
+  return t.status === 'PLANNED' || t.status === 'ONGOING';
+}
+
+/**
  * 展示用状态：过期未流转的行程显示为「已完成」。
  * 只影响展示，不参与任何写权限判断 —— 写权限一律以服务端返回的 status /
  * accessLevel 为准，避免出现「界面说不能改、请求却成功」的不一致。
