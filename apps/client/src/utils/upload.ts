@@ -5,6 +5,8 @@
  *   1. Taro.chooseImage   选图/拍照（双端同 API）
  *   2. presignUpload      预签名上传位（服务端生成 fileKey）
  *   3. Taro.uploadFile    直传对象存储（仅真后端；Mock 模式 uploadUrl 为空，跳过）
+ *      └ 直传在传输层失败时，小程序端自动改走 request 通道把字节中转给同一个
+ *        签名上传位（uploadFile 与 request 是两套独立合法域名，见 relayUpload）
  *   4. confirmMediaAsset  登记资产（写库 + changeLog）
  *
  * 🔴 EXIF 隐私：客户端无法确认是否已剥离 GPS，confirm 时按未剥离登记
@@ -52,10 +54,143 @@ function mimeTypeOfPath(filePath: string): string {
   }
 }
 
+/** 网络超时：手机上行慢，但别让一次失败拖太久才给回执 */
+const DIRECT_UPLOAD_TIMEOUT_MS = 60_000;
+const RELAY_UPLOAD_TIMEOUT_MS = 90_000;
+
+/** 直传失败分类（决定是否改走中转、给用户哪句话） */
+export type DirectUploadFailureKind = 'domain' | 'timeout' | 'file' | 'cancel' | 'network';
+
 /**
- * 单个文件的「预签名 → 直传 → 登记」三段链路。
+ * 从 Taro / wx 的 reject 值里取出原始错误文案。
+ * ============================================================================
+ * 小程序 `Taro.uploadFile` 失败时 reject 的是 `{ errMsg: 'uploadFile:fail ...' }`，
+ * **不是 Error**。旧实现只认 `Error.message`，于是所有失败都折叠成
+ * 「图片直传失败：网络异常」—— 用户反馈里那句无从下手的话就是这么来的（#29）。
+ */
+export function uploadFailureText(err: unknown): string {
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object' && err !== null) {
+    const anyErr = err as { errMsg?: unknown; message?: unknown };
+    if (typeof anyErr.errMsg === 'string' && anyErr.errMsg !== '') return anyErr.errMsg;
+    if (typeof anyErr.message === 'string' && anyErr.message !== '') return anyErr.message;
+  }
+  return '';
+}
+
+/** 按微信 fail 回调的 errMsg 分类；原始文案只进 console，不直接给用户看 */
+export function classifyDirectUploadFailure(raw: string): DirectUploadFailureKind {
+  const msg = raw.toLowerCase();
+  // 小程序后台「uploadFile 合法域名」漏配：微信在发请求之前就拦下
+  if (msg.includes('domain list') || msg.includes('合法域名')) return 'domain';
+  if (msg.includes('timeout') || msg.includes('time out') || msg.includes('超时')) return 'timeout';
+  if (msg.includes('file not found') || msg.includes('no such file')) return 'file';
+  if (msg.includes('cancel') || msg.includes('取消')) return 'cancel';
+  return 'network';
+}
+
+/**
+ * 失败原因 → 家庭用户能看懂的一句话（说清发生了什么、下一步怎么办）。
+ * 不出现 uploadFile / 域名 / HTTP 等技术词。
+ */
+export function directUploadFailureHint(kind: DirectUploadFailureKind): string {
+  switch (kind) {
+    case 'domain':
+      return '照片上传通道没开通，请联系维护者更新小程序';
+    case 'timeout':
+      return '网络太慢，照片没传完，请重试';
+    case 'file':
+      return '照片读不到了，请重新选一张';
+    case 'cancel':
+      return '已取消上传';
+    default:
+      return '网络连接中断，照片没传上去，请重试';
+  }
+}
+
+/** 小程序端把本地临时文件读成字节（中转上传用） */
+async function readFileBytes(filePath: string): Promise<ArrayBuffer> {
+  const fs = Taro.getFileSystemManager();
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    fs.readFile({
+      filePath,
+      success: (r) => resolve(r.data as ArrayBuffer),
+      fail: (e) => reject(new Error(e.errMsg ?? '读取照片失败')),
+    });
+  });
+}
+
+/**
+ * 中转上传（直传失败时的兜底）
+ * ============================================================================
+ * 小程序里 `uploadFile` 与 `request` 走**两套独立的服务器域名白名单**：
+ * 「request 配了、uploadFile 漏配」时所有业务接口都正常，唯独照片被微信拦下。
+ * 这里改用已开通的 request 通道，把图片字节直接 POST 到同一个签名上传位
+ * （`media-file-routes.ts` 对非 multipart 请求按裸字节落盘），
+ * 因此不需要新增后端接口，也不动 nginx / 部署配置。
+ */
+async function relayUpload(signedUrl: string, filePath: string, mimeType: string): Promise<void> {
+  const data = await readFileBytes(filePath);
+  const res = await Taro.request({
+    url: signedUrl,
+    method: 'POST',
+    header: { 'Content-Type': mimeType },
+    data,
+    timeout: RELAY_UPLOAD_TIMEOUT_MS,
+  });
+  if (res.statusCode < 200 || res.statusCode >= 300) {
+    throw new Error(`中转上传失败（HTTP ${String(res.statusCode)}）`);
+  }
+  // 收单端点成功时回信封 { code: 0 }；HTTP 200 但业务码非 0 也要当失败
+  let body: unknown = res.data;
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body) as unknown;
+    } catch {
+      body = undefined;
+    }
+  }
+  if (typeof body === 'object' && body !== null && 'code' in body) {
+    const code = (body as { code?: unknown }).code;
+    if (typeof code === 'number' && code !== 0) {
+      const message = (body as { message?: unknown }).message;
+      throw new Error(
+        `中转上传失败：${typeof message === 'string' ? message : `code ${String(code)}`}`,
+      );
+    }
+  }
+}
+
+/** 直传结果：成功 / HTTP 拒绝 / 传输层失败三态分开（HTTP 拒绝不值得再打一次中转） */
+type DirectUploadResult =
+  { ok: true } | { ok: false; httpStatus: number } | { ok: false; raw: string };
+
+async function directUpload(
+  signedUrl: string,
+  filePath: string,
+  headers: Record<string, string>,
+): Promise<DirectUploadResult> {
+  try {
+    const up = await Taro.uploadFile({
+      url: signedUrl,
+      filePath,
+      name: 'file',
+      timeout: DIRECT_UPLOAD_TIMEOUT_MS,
+      ...(Object.keys(headers).length > 0 ? { header: headers } : {}),
+    });
+    if (up.statusCode < 200 || up.statusCode >= 300)
+      return { ok: false, httpStatus: up.statusCode };
+    return { ok: true };
+  } catch (e: unknown) {
+    return { ok: false, raw: uploadFailureText(e) };
+  }
+}
+
+/**
+ * 单个文件的「预签名 → 直传（失败自动中转）→ 登记」三段链路。
  * 照片墙与头像上传共用；purpose 区分用途（AVATAR 不走家庭媒体池）。
- * 每一段单独报错，避免把 presign / 直传 / confirm 混成一句「上传失败」无法定位。
+ * 每一段单独报错，避免把 presign / 上传 / confirm 混成一句「上传失败」无法定位。
  */
 async function uploadOne(
   file: { path: string; size?: number },
@@ -90,20 +225,32 @@ async function uploadOne(
     const headers: Record<string, string> = { ...(presign.headers ?? {}) };
     delete headers['Content-Type'];
     delete headers['content-type'];
-    let statusCode: number;
-    try {
-      const up = await Taro.uploadFile({
-        url: presign.uploadUrl,
-        filePath: file.path,
-        name: 'file',
-        ...(Object.keys(headers).length > 0 ? { header: headers } : {}),
-      });
-      statusCode = up.statusCode;
-    } catch (e: unknown) {
-      throw new Error(`图片直传失败：${e instanceof Error ? e.message : '网络异常'}`);
-    }
-    if (statusCode < 200 || statusCode >= 300) {
-      throw new Error(`图片直传失败（HTTP ${statusCode}）：请检查媒体上传地址与代理配置`);
+
+    const direct = await directUpload(presign.uploadUrl, file.path, headers);
+    if (!direct.ok) {
+      if ('httpStatus' in direct) {
+        // 服务端明确拒绝（签名/大小/路由）：中转打同一地址会得到同样结果，不重试
+        throw new Error(
+          `照片没传上去：上传服务出错（HTTP ${String(direct.httpStatus)}），请稍后重试`,
+        );
+      }
+
+      console.warn('[upload] 图片直传失败，尝试中转上传：', direct.raw);
+      const kind = classifyDirectUploadFailure(direct.raw);
+      // 中转依赖 request 合法域名；H5 端跨域没有对应的 CORS 兜底，只有小程序端值得一试
+      const canRelay = Taro.getEnv() === Taro.ENV_TYPE.WEAPP;
+      let relayed = false;
+      if (canRelay) {
+        try {
+          await relayUpload(presign.uploadUrl, file.path, mimeType);
+          relayed = true;
+          console.warn('[upload] 已改用中转上传并成功');
+        } catch (relayErr: unknown) {
+          // 中转也失败：给用户按原因翻好的人话（原始 errMsg 已在上面 console 里）
+          console.warn('[upload] 中转上传失败：', uploadFailureText(relayErr));
+        }
+      }
+      if (!relayed) throw new Error(directUploadFailureHint(kind));
     }
   }
 
