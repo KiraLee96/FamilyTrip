@@ -41,7 +41,6 @@ import { PageLayout } from '../components/PageLayout';
 import { RegionSheet } from '../components/RegionPicker';
 import { Progress, StatusChip, dateRange, shortDate, weekday } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
-import { useShareCard } from '../hooks/useShareCard';
 import { rangeText } from '../utils/calendar';
 import { DEFAULT_CENTER, resolveCityCenter } from '../utils/cityCoords';
 import { tripDayNo } from '../utils/dateRange';
@@ -177,8 +176,19 @@ function TripDetailContent() {
    * 被误当成加入邀请」，现在改为转发卡片指向**详情页自身**、标题带上行程名，
    * 语义是「分享这场出行安排」而非「邀请加入」，不会误导对方。
    * 真正带邀请码的加入卡片仍在 TripManagePage / TripCreatePage。
+   *
+   * 🔴 2026-12-08：这里直接调用 `Taro.useShareAppMessage`，并在
+   * `TripDetailPage.config.ts` 里声明 enableShareAppMessage。
+   * 微信只有在页面挂了 onShareAppMessage 时才让右上角「···」里的
+   * 「转发给朋友」可点；漏挂就是灰色不可点 —— 这正是本次反馈的现象。
+   * 页面配置显式声明能力（避免以后把注册收进包装 hook 时再次静默失效），
+   * 这里的钩子负责转发卡片的具体标题与路径。
+   *
+   * 不注册 onShareTimeline（朋友圈）：朋友圈打开走「单页模式」，微信明确限制
+   * 该模式无登录态、wx.login 不可用，而本页数据需要登录且要校验行程成员权限，
+   * 强行开启会把收件人带到报错页；朋友圈分享若要做，需先做单页模式的只读适配。
    */
-  useShareCard(() => ({
+  Taro.useShareAppMessage(() => ({
     title: trip.data ? `${trip.data.trip.title} · 行程安排` : '来看看这场家庭出行',
     path: `/pages/TripDetailPage?id=${tripId}`,
   }));
