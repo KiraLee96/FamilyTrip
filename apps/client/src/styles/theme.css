@@ -1277,6 +1277,31 @@ p {
   padding: 2px 7px;
 }
 
+/* 行内「改名」（issue #32）：小字，不抢勾选与删除 */
+.check__rename {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--primary);
+}
+
+/* 分组标题（issue #32）：与长期清单的 cl-group 同口径，但行内边距对齐 check 行 */
+.check-group__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px 2px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+}
+
+/* 改名编辑行：input + 保存 + 取消，复用 add-row 的输入与按钮样式 */
+.check-rename {
+  border-bottom: 1px solid var(--line);
+}
+
 /* ---------- 记账 ---------- */
 
 .money__total {
