@@ -306,7 +306,18 @@ export interface ApiClient {
     scope?: 'SHARED' | 'PERSONAL';
     /** 清单分类：TODO = 要做的事 / PACK = 要带的东西（2026-10-27） */
     kind?: 'TODO' | 'PACK';
+    /** 物品分组（issue #32）：与长期清单条目 category 同口径；不传 = 未分组 */
+    category?: string;
   }): Promise<ChecklistItem>;
+  /**
+   * PATCH /checklists/items/:id（E7 CAS）
+   * 改名 / 改数量 / 改排序。`version` 必传（列表里的原值回传），
+   * 冲突时服务端回 409，界面提示刷新重试。
+   */
+  updateChecklistItem(
+    id: string,
+    input: { version: number; name?: string; quantity?: number; sort?: number },
+  ): Promise<ChecklistItem>;
   /**
    * POST /checklists/items/:id/toggle（E7 CAS）
    * @param checked 目标状态。不传 = 取反（老行为）；传了 = 幂等置位。
