@@ -24,6 +24,9 @@ export default tseslint.config(
       // 不由类型检查保证 —— 与 cloudfunctions 同一口径。
       '**/*.cjs',
       '**/.verify/**',
+      // 本地工作记忆与临时脚本：不纳入仓库构建与 ESLint 管辖
+      '.ai-memory/**',
+      '.workbuddy/**',
     ],
   },
   js.configs.recommended,
@@ -65,6 +68,50 @@ export default tseslint.config(
           selector: "CallExpression[callee.property.name='update'] > Identifier[name='decipher']",
           message:
             '红线 R1：decipher.update() 禁止直接传 Prisma 返回的 Uint8Array，必须先经 toBuffer()。',
+        },
+      ],
+    },
+  },
+  // ─────────────────────────────────────────────────────────────
+  // 架构约束：前端小程序 WXML 禁止内联 <svg>（原 STYLE_ADAPTATION.md §4）
+  // ─────────────────────────────────────────────────────────────
+  {
+    files: ['apps/client/src/**/*.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXOpeningElement[name.name='svg']",
+          message: '微信小程序 WXML 不支持内联 <svg>，请改用 Icon 组件或静态图片资源。',
+        },
+      ],
+    },
+  },
+  // ─────────────────────────────────────────────────────────────
+  // 架构约束：后端业务域禁止绕过 DomainContext / TableDriver 直连 PrismaClient
+  // （原 apps/server/src/domains/README.md 约定）
+  // ─────────────────────────────────────────────────────────────
+  {
+    files: ['apps/server/src/domains/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@prisma/client',
+              importNames: ['PrismaClient'],
+              message: '业务域禁止直接引入 PrismaClient，请通过 DomainContext / TableDriver 访问数据。',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "NewExpression[callee.name='PrismaClient']",
+          message: '业务域禁止直接实例化 PrismaClient，请复用组合根注入的 DomainContext。',
         },
       ],
     },

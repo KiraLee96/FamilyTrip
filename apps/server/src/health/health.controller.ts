@@ -1,4 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
+import { Public } from '../common/auth/require-access.js';
 import { ok, type Envelope } from '../common/envelope/envelope.js';
 
 interface HealthStatus {
@@ -10,6 +11,7 @@ interface HealthStatus {
  */
 @Controller('health')
 export class HealthController {
+  @Public()
   @Get()
   check(): Envelope<HealthStatus> {
     return ok<HealthStatus>({ status: 'up' });
