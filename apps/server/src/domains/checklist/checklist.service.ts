@@ -159,6 +159,8 @@ export class ChecklistService {
       scope: 'SHARED' | 'PERSONAL';
       /** TODO = 要做的事 / PACK = 要带的东西（2026-10-27 需求③） */
       kind?: 'TODO' | 'PACK';
+      /** 物品分组（issue #32）；不传 = 未分组 */
+      category?: string;
       ownerId?: bigint;
       templateId?: bigint;
     },
@@ -186,6 +188,7 @@ export class ChecklistService {
         templateId: input.templateId ?? null,
         scope: input.scope,
         kind: input.kind ?? 'PACK',
+        category: input.category ?? null,
         ownerId,
         createdBy: userId,
         name: input.name,
@@ -729,13 +732,23 @@ export class ChecklistService {
         const qty = it.quantity ?? 1;
 
         if (exist !== undefined) {
-          if (Number(exist['quantity'] ?? 1) !== qty) {
+          /**
+           * 数量与分组都以模板为准（issue #32）：模板改了分组，引用过且未成行的
+           * 行程也要跟着变，否则「引用后分组结构保持不变」只在首次引用那一刻成立。
+           * 勾选状态不动。
+           */
+          const data: Row = {};
+          if (Number(exist['quantity'] ?? 1) !== qty) data['quantity'] = qty;
+          const existCat = typeof exist['category'] === 'string' ? exist['category'] : null;
+          const nextCat = it.category ?? null;
+          if (existCat !== nextCat) data['category'] = nextCat;
+          if (Object.keys(data).length > 0) {
             const id = exist['id'];
             if (typeof id !== 'bigint') continue;
             await tx.db.update(
               'tripChecklistItem',
               { id },
-              { quantity: qty, updatedAt: now, version: Number(exist['version'] ?? 0) + 1 },
+              { ...data, updatedAt: now, version: Number(exist['version'] ?? 0) + 1 },
             );
             await this.change(tx, 'trip_checklist_item', id, null, tripId, 'UPDATE', now);
             result.updated += 1;
@@ -756,6 +769,7 @@ export class ChecklistService {
           createdBy: userId,
           name: it.name,
           quantity: qty,
+          category: it.category ?? null,
           checked: false,
           checkedBy: null,
           checkedAt: null,
@@ -858,6 +872,9 @@ export class ChecklistService {
           createdBy: userId,
           name: it.name,
           quantity: it.quantity ?? 1,
+          // 分组随引用带过来（issue #32）：否则行程里只看到一串平铺物品，
+          // 「引用他人清单后分组结构保持不变」就不成立。
+          category: it.category ?? null,
           checked: false,
           checkedBy: null,
           checkedAt: null,

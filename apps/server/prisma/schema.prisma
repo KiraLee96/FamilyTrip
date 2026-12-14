@@ -483,6 +483,10 @@ model TripChecklistItem {
   /// 两者混在一张表里但 UI 与语义完全不同：待办有截止时间感，打包项有数量与勾选。
   /// 默认 PACK 是对历史数据的正确回填（此前的行程清单装的全是"要带的东西"）。
   kind      String @default("PACK") @db.VarChar(16)
+  /// 2026-12-10（issue #32）：物品分组（证件 / 电子 / 衣物……），与长期清单条目的
+  /// `items_json[].category` 同口径；从模板引用时原样带过来，保证分组结构不变。
+  /// NULL = 未分组（历史行、以及新增时没选分组的项）。
+  category  String? @db.VarChar(16)
   /// PERONAL 清单的归属人（SHARED 时为 NULL，A19/A23）
   ownerId   BigInt? @map("owner_id")
   createdBy BigInt @map("created_by")

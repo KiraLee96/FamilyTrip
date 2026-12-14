@@ -111,6 +111,7 @@ export function createChecklistDomain(o: ChecklistDomainOptions): ChecklistDomai
           sort: b.sort,
           scope: b.scope,
           kind: b.kind,
+          category: b.category,
           ownerId: b.ownerId !== undefined ? BigInt(b.ownerId) : undefined,
           templateId: b.templateId !== undefined ? BigInt(b.templateId) : undefined,
         });

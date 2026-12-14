@@ -46,6 +46,7 @@ import { DEFAULT_CENTER, resolveCityCenter } from '../utils/cityCoords';
 import { tripDayNo } from '../utils/dateRange';
 import {
   EXPENSE_CATEGORIES,
+  ITEM_CATEGORIES,
   TRANSPORT_LABEL,
   TRANSPORT_MODES,
   backendOutdatedHint,
@@ -54,6 +55,7 @@ import {
   tripDisplayStatus,
   tripIsEnded,
 } from '../utils/constants';
+import { groupChecklistItems } from '../utils/checklistGroup';
 import { describeChooseLocationFailure, runLocationPicker } from '../utils/locationPicker';
 import { previewPhotos } from '../utils/preview';
 import { pickAndUploadPhotos } from '../utils/upload';
@@ -1841,6 +1843,8 @@ function ChecklistTab({
   const [scope, setScope] = useState<'SHARED' | 'PERSONAL'>('SHARED');
   /** 新增项归属哪一类（2026-10-27 需求③：待办 / 打包） */
   const [kind, setKind] = useState<'PACK' | 'TODO'>('PACK');
+  /** 新增项的分组（issue #32）；'' = 不分组 */
+  const [category, setCategory] = useState('');
   const [busy, setBusy] = useState(false);
   /** 「引用长期清单」弹层开关 */
   const [picking, setPicking] = useState(false);
@@ -1859,6 +1863,12 @@ function ChecklistTab({
   const todo = list.filter((c) => c.kind === 'TODO');
   const pack = list.filter((c) => c.kind !== 'TODO');
   const doneOf = (arr: ChecklistItem[]): number => arr.filter((c) => c.done).length;
+  /**
+   * 物品分组（issue #32）：只有存在分组信息的项才显示分组标题。
+   * 历史清单（全部未分组）保持原来的平铺样式，不凭空多一个「未分类」标题。
+   */
+  const packHasGroups = pack.some((c) => c.category !== undefined && c.category !== '');
+  const packGroups = groupChecklistItems(pack);
 
   const toggle = async (id: string) => {
     const cur = list.find((c) => c.id === id);
@@ -1871,12 +1881,43 @@ function ChecklistTab({
     }
   };
 
+  /**
+   * 改清单项名称（issue #32「清单中的物品可编辑名称并保存生效」）。
+   * PATCH 走 CAS：带上列表里的 version，别人刚改过会 409，提示刷新重试。
+   */
+  const rename = async (id: string, title: string): Promise<boolean> => {
+    const cur = list.find((c) => c.id === id);
+    if (cur === undefined) return false;
+    try {
+      const next = await api.updateChecklistItem(id, {
+        version: cur.version ?? 0,
+        name: title,
+      });
+      setLocal((m) => ({ ...m, [id]: next }));
+      q.reload();
+      return true;
+    } catch (e: unknown) {
+      // 版本冲突等失败：提示服务端原因并重拉，界面回到服务端的真相
+      void Taro.showToast({ title: e instanceof Error ? e.message : '改名失败', icon: 'none' });
+      q.reload();
+      return false;
+    }
+  };
+
   const add = async () => {
     const name = draft.trim();
     if (!name) return;
     setBusy(true);
     try {
-      const created = await api.createChecklistItem({ tripId, familyId, name, scope, kind });
+      const created = await api.createChecklistItem({
+        tripId,
+        familyId,
+        name,
+        scope,
+        kind,
+        // 只有打包物品需要分组；'' 不传（不存空串分组）
+        ...(kind === 'PACK' && category !== '' ? { category } : {}),
+      });
       setDraft('');
       q.reload();
       /**
@@ -1934,6 +1975,7 @@ function ChecklistTab({
               item={c}
               readonly={readonly}
               onToggle={(id) => void toggle(id)}
+              onRename={(title) => rename(c.id, title)}
               onDelete={() => removeChecklist(c.id, c.title, q.reload)}
             />
           ))}
@@ -1943,15 +1985,39 @@ function ChecklistTab({
       {pack.length > 0 && (
         <View className="card card--flush" style={{ marginTop: todo.length > 0 ? 10 : 12 }}>
           <RowLabel>要带的东西（{pack.length}）</RowLabel>
-          {pack.map((c) => (
-            <CheckRow
-              key={c.id}
-              item={c}
-              readonly={readonly}
-              onToggle={(id) => void toggle(id)}
-              onDelete={() => removeChecklist(c.id, c.title, q.reload)}
-            />
-          ))}
+          {/*
+            分组展示（issue #32）：引用长期清单时分组随条目带过来，
+            这里按分组显示件数；历史清单全是未分组，保持原来的平铺。
+          */}
+          {packHasGroups
+            ? packGroups.map(({ category: cat, items: rows }) => (
+                <View key={cat} className="check-group">
+                  <Text className="check-group__title">
+                    {cat}
+                    <Text className="cl-group__count">{rows.length}</Text>
+                  </Text>
+                  {rows.map((c) => (
+                    <CheckRow
+                      key={c.id}
+                      item={c}
+                      readonly={readonly}
+                      onToggle={(id) => void toggle(id)}
+                      onRename={(title) => rename(c.id, title)}
+                      onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+                    />
+                  ))}
+                </View>
+              ))
+            : pack.map((c) => (
+                <CheckRow
+                  key={c.id}
+                  item={c}
+                  readonly={readonly}
+                  onToggle={(id) => void toggle(id)}
+                  onRename={(title) => rename(c.id, title)}
+                  onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+                />
+              ))}
         </View>
       )}
 
@@ -1961,7 +2027,11 @@ function ChecklistTab({
           <View className="filter-bar filter-bar--compact" style={{ padding: '0 14px 4px' }}>
             <Text
               className={`chip ${kind === 'TODO' ? 'chip--on' : 'chip--plain'}`}
-              onClick={() => setKind('TODO')}
+              onClick={() => {
+                setKind('TODO');
+                // 分组只属于打包物品，切到待办时清掉，避免顺手把「证件」带入待办
+                setCategory('');
+              }}
             >
               要做的事
             </Text>
@@ -1987,6 +2057,21 @@ function ChecklistTab({
               仅我自己
             </Text>
           </View>
+          {/* ③ 打包物品再选分组（issue #32「新增项可加分组」）；不做选择 = 未分组 */}
+          {kind === 'PACK' && (
+            <View className="filter-bar filter-bar--compact" style={{ padding: '0 14px 8px' }}>
+              <Text className="cl-item__cat-label">分组</Text>
+              {ITEM_CATEGORIES.map((c) => (
+                <Text
+                  key={c}
+                  className={`chip chip--tiny ${category === c ? 'chip--on' : 'chip--plain'}`}
+                  onClick={() => setCategory(category === c ? '' : c)}
+                >
+                  {c}
+                </Text>
+              ))}
+            </View>
+          )}
           <View className="add-row">
             <Input
               className="add-row__input"
@@ -2140,37 +2225,99 @@ function CheckRow({
   item,
   readonly = false,
   onToggle,
+  onRename,
   onDelete,
 }: {
   item: ChecklistItem;
-  /** 只读态：不勾选、不删除（勾选即 PATCH，属修改） */
+  /** 只读态：不勾选、不改名、不删除（勾选即 PATCH，属修改） */
   readonly?: boolean;
   onToggle: (id: string) => void;
+  /** 改名保存（issue #32）；成功返回 true 以收起编辑框 */
+  onRename: (title: string) => Promise<boolean>;
   onDelete: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.title);
+  const [saving, setSaving] = useState(false);
+
+  const save = async (): Promise<void> => {
+    const next = draft.trim();
+    if (next === '' || next === item.title) {
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    const ok = await onRename(next);
+    setSaving(false);
+    if (ok) setEditing(false);
+  };
+
   return (
-    <View
-      className={item.done ? 'check check--done' : 'check'}
-      onClick={readonly ? undefined : () => onToggle(item.id)}
-    >
-      <Text className="check__box">
-        <Icon name={item.done ? 'check' : 'circle'} size={19} />
-      </Text>
-      <Text className="check__text">{item.title}</Text>
-      {item.assigneeName && <Text className="check__who">{item.assigneeName}</Text>}
-      {!readonly && (
-        <View
-          className="icon-btn icon-btn--danger"
-          onClick={(e) => {
-            // 阻止冒泡，避免误触发整行勾选
-            e.stopPropagation();
-            onDelete();
-          }}
-        >
-          <Icon name="close" size={13} />
+    <>
+      <View
+        className={item.done ? 'check check--done' : 'check'}
+        onClick={readonly ? undefined : () => onToggle(item.id)}
+      >
+        <Text className="check__box">
+          <Icon name={item.done ? 'check' : 'circle'} size={19} />
+        </Text>
+        <Text className="check__text">{item.title}</Text>
+        {item.assigneeName && <Text className="check__who">{item.assigneeName}</Text>}
+        {!readonly && (
+          <Text
+            className="check__rename"
+            onClick={(e) => {
+              // 阻止冒泡，避免点「改名」时顺带把这一项勾上
+              e.stopPropagation();
+              setDraft(item.title);
+              setEditing(editing ? false : true);
+            }}
+          >
+            改名
+          </Text>
+        )}
+        {!readonly && (
+          <View
+            className="icon-btn icon-btn--danger"
+            onClick={(e) => {
+              // 阻止冒泡，避免误触发整行勾选
+              e.stopPropagation();
+              onDelete();
+            }}
+          >
+            <Icon name="close" size={13} />
+          </View>
+        )}
+      </View>
+      {editing && !readonly ? (
+        <View className="add-row check-rename">
+          <Input
+            className="add-row__input check-rename__input"
+            value={draft}
+            maxlength={64}
+            onInput={(e) => setDraft(e.detail.value)}
+            placeholder="物品名称"
+          />
+          <View
+            className={saving ? 'add-row__btn add-row__btn--off' : 'add-row__btn'}
+            onClick={saving ? undefined : () => void save()}
+          >
+            <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
+              {saving ? '…' : '保存'}
+            </Text>
+          </View>
+          <Text
+            className="check__rename"
+            onClick={() => {
+              setEditing(false);
+              setDraft(item.title);
+            }}
+          >
+            取消
+          </Text>
         </View>
-      )}
-    </View>
+      ) : null}
+    </>
   );
 }
 

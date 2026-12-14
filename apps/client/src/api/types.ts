@@ -374,6 +374,11 @@ export interface ChecklistItem {
    * 老后端 / 历史数据没有这个字段 → 按 PACK 处理（历史清单装的就是打包物品）。
    */
   kind?: 'TODO' | 'PACK';
+  /**
+   * 物品分组（issue #32）：证件 / 电子 / 衣物……与长期清单条目的 category 同口径。
+   * 引用长期清单时由模板带过来；手工新增时可选。缺省 = 未分组。
+   */
+  category?: string;
 }
 
 /**

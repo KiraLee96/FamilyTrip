@@ -345,6 +345,7 @@ const CHECKLIST: ChecklistItem[] = [
     title: '给孩子准备晕车药',
     done: false,
     kind: 'PACK',
+    category: '药品',
   },
   {
     id: '405',
@@ -353,6 +354,7 @@ const CHECKLIST: ChecklistItem[] = [
     title: '充电宝 + 数据线',
     done: true,
     kind: 'PACK',
+    category: '电子',
   },
   {
     id: '406',
@@ -1400,9 +1402,25 @@ export function createMockClient(): ApiClient {
         done: false,
         // 2026-10-27 需求③：待办 / 打包分两类，缺省 PACK（与后端 schema 默认值一致）
         kind: input.kind ?? 'PACK',
+        // 物品分组（issue #32）：不传 = 未分组
+        ...(input.category !== undefined && input.category !== ''
+          ? { category: input.category }
+          : {}),
       };
       state.checklist.push(item);
       return respond(item);
+    },
+    async updateChecklistItem(id, input) {
+      const c = state.checklist.find((x) => x.id === id);
+      if (!c) throw new ApiError(404, '清单项不存在');
+      // CAS：与后端一致，版本不一致回 409 语义
+      if (input.version !== (c.version ?? 0)) {
+        throw new ApiError(409, '该清单项已被他人修改，请刷新后重试');
+      }
+      if (input.name !== undefined) c.title = input.name;
+      if (input.quantity !== undefined) c.quantity = input.quantity;
+      c.version = (c.version ?? 0) + 1;
+      return respond(c);
     },
     async toggleChecklistItem(id, checked) {
       const c = state.checklist.find((x) => x.id === id);

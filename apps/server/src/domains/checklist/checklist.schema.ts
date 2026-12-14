@@ -31,6 +31,12 @@ export const createChecklistItemSchema = z
      * 缺省 PACK：历史数据全是打包物品，且老客户端不传这个字段。
      */
     kind: z.enum(['TODO', 'PACK']).default('PACK'),
+    /**
+     * 物品分组（issue #32）：证件 / 电子 / 衣物……与长期清单条目的 `category` 同口径。
+     * 不锁枚举（家庭自建分组不该被后端拒），宽度与 `trip_checklist_item.category`、
+     * `items_json[].category` 一致（16）。不传 = 未分组。
+     */
+    category: z.string().trim().min(1).max(16).optional(),
     /** PERSONAL 时必填（或取操作者） */
     ownerId: idInput.optional(),
     /** 从模板生成（可选） */

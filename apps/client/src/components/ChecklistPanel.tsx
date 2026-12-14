@@ -29,42 +29,15 @@ import { Empty, ErrorBox, Loading } from './Loading';
 import { SectionTitle } from './shared';
 import { useAsync } from '../hooks/useAsync';
 import { parsePastedItems } from '../utils/checklistPaste';
+import { groupChecklistItems } from '../utils/checklistGroup';
 import { ITEM_CATEGORIES, templateWriteUnavailableHint } from '../utils/constants';
 import { autoCategorizeItems, guessItemCategory } from '../utils/itemCategory';
 
 type Scope = 'SHARED' | 'PERSONAL';
 
-const UNCATEGORIZED = '未分类';
-
 /** 给新条目挂类型；category 为空则**不带该字段**（不存空串分类） */
 function withCategory(item: ChecklistTemplateItem, category: string): ChecklistTemplateItem {
   return category === '' ? item : { ...item, category };
-}
-
-/**
- * 按类型分组（2026-10-27 反馈④第二次）。
- * ============================================================================
- * 顺序：先 ITEM_CATEGORIES 的既定顺序，再自定义分类（按名称），「未分类」垫底。
- *
- * 🔴 返回的条目带 `idx`（原始 items 数组下标）：分组会打乱顺序，
- *    删除时若用分组内下标，删的会是另一条 —— 这类错删在清单里很难被发现。
- */
-function groupByCategory(
-  items: ChecklistTemplateItem[],
-): Array<[string, Array<ChecklistTemplateItem & { idx: number }>]> {
-  const map = new Map<string, Array<ChecklistTemplateItem & { idx: number }>>();
-  items.forEach((it, idx) => {
-    const key = it.category === undefined || it.category === '' ? UNCATEGORIZED : it.category;
-    const arr = map.get(key);
-    if (arr) arr.push({ ...it, idx });
-    else map.set(key, [{ ...it, idx }]);
-  });
-  const rank = (k: string): number => {
-    if (k === UNCATEGORIZED) return 999;
-    const i = ITEM_CATEGORIES.indexOf(k as (typeof ITEM_CATEGORIES)[number]);
-    return i >= 0 ? i : 100;
-  };
-  return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
 }
 
 export function ChecklistPanel({ familyId }: { familyId: string }) {
@@ -187,6 +160,9 @@ function TemplateCard({
   const [category, setCategory] = useState('');
   /** 正在手动改类型的条目下标（null = 没展开）；用于修正自动分类认错的条目 */
   const [catEditIdx, setCatEditIdx] = useState<number | null>(null);
+  /** 正在改名的条目下标 + 草稿（issue #32：物品可修改） */
+  const [renameIdx, setRenameIdx] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const items = template.items;
 
@@ -293,6 +269,23 @@ function TemplateCard({
     [items, patch],
   );
 
+  /** 手动改单条名称（issue #32「物品可修改」）；保存后同步回引用过它的未成行行程 */
+  const renameItem = useCallback(
+    async (idx: number) => {
+      const cur = items[idx];
+      if (cur === undefined) return;
+      const next = renameDraft.trim();
+      if (next === '' || next === cur.name) {
+        setRenameIdx(null);
+        return;
+      }
+      const renamed: ChecklistTemplateItem = { ...cur, name: next };
+      const ok = await patch({ items: items.map((it, i) => (i === idx ? renamed : it)) });
+      if (ok) setRenameIdx(null);
+    },
+    [items, patch, renameDraft],
+  );
+
   const removeItem = useCallback(
     async (idx: number) => {
       const next = items.filter((_, i) => i !== idx);
@@ -348,70 +341,111 @@ function TemplateCard({
               此前是平铺一长串，几十件东西一眼看不出"还缺哪一类"；
               分组后每组带件数，缺什么类型一眼就看得见。
             */
-            groupByCategory(items).map(([cat, list]) => (
-              <View key={cat} className="cl-group">
-                <Text className="cl-group__title">
-                  {cat}
-                  <Text className="cl-group__count">{list.length}</Text>
-                </Text>
-                {list.map((it) => (
-                  <View key={`${cat}-${it.name}-${it.idx}`}>
-                    <View className="cl-item">
-                      <Text className="cl-item__name">{it.name}</Text>
-                      {it.quantity > 1 ? (
-                        <Text className="cl-item__qty">×{it.quantity}</Text>
-                      ) : null}
-                      <Text
-                        className="cl-item__cat-edit"
-                        onClick={
-                          busy
-                            ? undefined
-                            : () => setCatEditIdx(catEditIdx === it.idx ? null : it.idx)
-                        }
-                      >
-                        改类型
-                      </Text>
-                      <View
-                        className="icon-btn icon-btn--danger"
-                        onClick={busy ? undefined : () => void removeItem(it.idx)}
-                      >
-                        <Icon name="close" size={13} />
+            groupChecklistItems(items.map((it, idx) => ({ ...it, idx }))).map(
+              ({ category: cat, items: list }) => (
+                <View key={cat} className="cl-group">
+                  <Text className="cl-group__title">
+                    {cat}
+                    <Text className="cl-group__count">{list.length}</Text>
+                  </Text>
+                  {list.map((it) => (
+                    <View key={`${cat}-${it.name}-${it.idx}`}>
+                      <View className="cl-item">
+                        <Text className="cl-item__name">{it.name}</Text>
+                        {it.quantity > 1 ? (
+                          <Text className="cl-item__qty">×{it.quantity}</Text>
+                        ) : null}
+                        <Text
+                          className="cl-item__cat-edit cl-item__rename"
+                          onClick={
+                            busy
+                              ? undefined
+                              : () => {
+                                  setRenameIdx(renameIdx === it.idx ? null : it.idx);
+                                  setRenameDraft(it.name);
+                                  setCatEditIdx(null);
+                                }
+                          }
+                        >
+                          改名
+                        </Text>
+                        <Text
+                          className="cl-item__cat-edit"
+                          onClick={
+                            busy
+                              ? undefined
+                              : () => setCatEditIdx(catEditIdx === it.idx ? null : it.idx)
+                          }
+                        >
+                          改类型
+                        </Text>
+                        <View
+                          className="icon-btn icon-btn--danger"
+                          onClick={busy ? undefined : () => void removeItem(it.idx)}
+                        >
+                          <Icon name="close" size={13} />
+                        </View>
                       </View>
-                    </View>
-                    {/*
+                      {/*
                       自动分类认错时的手动修正（验收要求「无法识别的物品可手动调整」）。
                       点「改类型」展开一行胶囊，选中即保存；「未分类」用于撤回自动归类。
                     */}
-                    {catEditIdx === it.idx ? (
-                      <View className="filter-bar filter-bar--compact cl-item__cat-picker">
-                        <Text className="cl-item__cat-label">改到</Text>
-                        <Text
-                          className={`chip chip--tiny ${
-                            it.category === undefined || it.category === ''
-                              ? 'chip--on'
-                              : 'chip--plain'
-                          }`}
-                          onClick={busy ? undefined : () => void setItemCategory(it.idx, '')}
-                        >
-                          未分类
-                        </Text>
-                        {ITEM_CATEGORIES.map((c) => (
+                      {catEditIdx === it.idx ? (
+                        <View className="filter-bar filter-bar--compact cl-item__cat-picker">
+                          <Text className="cl-item__cat-label">改到</Text>
                           <Text
-                            key={c}
                             className={`chip chip--tiny ${
-                              it.category === c ? 'chip--on' : 'chip--plain'
+                              it.category === undefined || it.category === ''
+                                ? 'chip--on'
+                                : 'chip--plain'
                             }`}
-                            onClick={busy ? undefined : () => void setItemCategory(it.idx, c)}
+                            onClick={busy ? undefined : () => void setItemCategory(it.idx, '')}
                           >
-                            {c}
+                            未分类
                           </Text>
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            ))
+                          {ITEM_CATEGORIES.map((c) => (
+                            <Text
+                              key={c}
+                              className={`chip chip--tiny ${
+                                it.category === c ? 'chip--on' : 'chip--plain'
+                              }`}
+                              onClick={busy ? undefined : () => void setItemCategory(it.idx, c)}
+                            >
+                              {c}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
+                      {renameIdx === it.idx ? (
+                        <View className="add-row cl-item__rename-row">
+                          <Input
+                            className="add-row__input cl-item__rename-input"
+                            value={renameDraft}
+                            maxlength={64}
+                            onInput={(e) => setRenameDraft(e.detail.value)}
+                            placeholder="物品名称"
+                          />
+                          <View
+                            className="add-row__btn"
+                            onClick={busy ? undefined : () => void renameItem(it.idx)}
+                          >
+                            <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
+                              保存
+                            </Text>
+                          </View>
+                          <Text
+                            className="cl-item__cat-edit"
+                            onClick={busy ? undefined : () => setRenameIdx(null)}
+                          >
+                            取消
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ),
+            )
           )}
 
           {/*

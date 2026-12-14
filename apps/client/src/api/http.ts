@@ -514,6 +514,8 @@ function toChecklistItem(raw: Record<string, unknown>): ChecklistItem {
       : {}),
     // 清单分类（2026-10-27 需求③）：老后端不带 kind → 按 PACK（历史清单都是打包物品）
     kind: raw['kind'] === 'TODO' ? 'TODO' : 'PACK',
+    // 物品分组（issue #32）：老后端不带 category → 不投影，界面归到「未分类」
+    ...(optString(raw['category']) !== undefined ? { category: optString(raw['category']) } : {}),
   };
 }
 
@@ -1135,6 +1137,11 @@ export function createHttpClient(): ApiClient {
         version: asNumber(cur['version']),
         checked: checked ?? !asBoolean(cur['checked']),
       });
+      return toChecklistItem(r);
+    },
+    updateChecklistItem: async (id, input) => {
+      // E7 CAS：version 必传，冲突（409）由信封上抛，界面提示刷新重试
+      const r = await request<Record<string, unknown>>('PATCH', `/checklists/items/${id}`, input);
       return toChecklistItem(r);
     },
     listTripChecklist: async (tripId, scope) => {
