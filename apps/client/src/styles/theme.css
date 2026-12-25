@@ -4712,3 +4712,42 @@ p {
 .conflict-hint--inline {
   margin-top: 10px;
 }
+
+/* 年度规划：12 月格子法定节假日轻量徽标 + 选中月假期条 */
+.cal-cell__holiday {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fbe0de;
+  color: #b23a33;
+  white-space: nowrap;
+}
+
+.plan-holiday-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #fdf3f2;
+  border: 1px solid #f6d5d2;
+}
+
+.plan-holiday-bar__tag {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fbe0de;
+  color: #b23a33;
+  font-weight: 600;
+}
+
+.plan-holiday-bar__text {
+  font-size: 12.5px;
+  color: #8f2d27;
+  line-height: 1.4;
+}

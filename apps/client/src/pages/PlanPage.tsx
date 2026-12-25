@@ -34,6 +34,15 @@ import {
 import { useAsync } from '../hooks/useAsync';
 import { useShareCard } from '../hooks/useShareCard';
 import { useTripMembersMap } from '../hooks/useTripMembersMap';
+import { holidayRangesOfMonth } from '../utils/holidays';
+import {
+  formatHolidaySpan,
+  formatMonthHolidayBadge,
+  tripMonthsInYear,
+  tripYears,
+  tripsInMonth,
+  tripsInYear,
+} from '../utils/planYear';
 import {
   findPlanConflicts,
   findPlanTripsNeedingMembers,
@@ -52,14 +61,6 @@ const WISH_FILTERS = [
 ] as const;
 
 type WishFilter = (typeof WISH_FILTERS)[number]['key'];
-
-/** 行程所属年份（优先出发日，其次结束日；都无则 null） */
-function tripYear(t: Trip): number | null {
-  const d = t.startDate ?? t.endDate;
-  if (!d) return null;
-  const y = Number(d.slice(0, 4));
-  return Number.isNaN(y) ? null : y;
-}
 
 function loadMemo(year: number): string {
   try {
@@ -111,28 +112,34 @@ export function PlanPage() {
     wishesQ.reload();
   });
 
-  // 年份候选：行程年份 ∪ {今年-1, 今年, 今年+1}
-  const years = useMemo(() => {
-    const set = new Set<number>([nowYear - 1, nowYear, nowYear + 1]);
-    for (const t of tripsQ.data ?? []) {
-      const y = tripYear(t);
-      if (y !== null) set.add(y);
-    }
-    return [...set].sort((a, b) => a - b);
-  }, [tripsQ.data, nowYear]);
-
-  // 当年有行程的月份集合（必须在早退之前声明：hooks 数量不能随加载态变化，否则 React #310）
-  const onMonths = useMemo(() => {
-    const set = new Set<number>();
-    for (const t of tripsQ.data ?? []) {
-      if (tripYear(t) !== year) continue;
-      if (t.startDate) set.add(Number(t.startDate.slice(5, 7)));
-    }
-    return set;
-  }, [tripsQ.data, year]);
-
   // 年度规划日期冲突温和提醒（用例 C-06 / C-07）
   const allTrips = useMemo(() => tripsQ.data ?? [], [tripsQ.data]);
+
+  // 年份候选：行程跨越的所有年份 ∪ {今年-1, 今年, 今年+1}
+  const years = useMemo(() => {
+    const set = new Set<number>([nowYear - 1, nowYear, nowYear + 1]);
+    for (const t of allTrips) {
+      for (const y of tripYears(t)) {
+        set.add(y);
+      }
+    }
+    return [...set].sort((a, b) => a - b);
+  }, [allTrips, nowYear]);
+
+  // 当年涉及的去重行程与有行程的月份集合（必须在早退之前声明，保证 hooks 数量稳定）
+  const yearTrips = useMemo(() => tripsInYear(allTrips, year), [allTrips, year]);
+  const onMonths = useMemo(() => {
+    const set = new Set<number>();
+    for (const t of yearTrips) {
+      for (const m of tripMonthsInYear(t, year)) {
+        set.add(m);
+      }
+    }
+    return set;
+  }, [yearTrips, year]);
+  const monthTrips = useMemo(() => tripsInMonth(yearTrips, year, month), [yearTrips, year, month]);
+  const selectedMonthHolidays = useMemo(() => holidayRangesOfMonth(year, month), [year, month]);
+
   const needMemberIds = useMemo(() => findPlanTripsNeedingMembers(allTrips), [allTrips]);
   const tripMembersMap = useTripMembersMap(needMemberIds);
   const planConflicts = useMemo(
@@ -144,16 +151,10 @@ export function PlanPage() {
   if (tripsQ.error) return <ErrorBox message={tripsQ.error} onRetry={tripsQ.reload} />;
   if (wishesQ.error) return <ErrorBox message={wishesQ.error} onRetry={wishesQ.reload} />;
 
-  const all = tripsQ.data ?? [];
-  const list = all.filter((t) => tripYear(t) === year);
-  const finished = list.filter((t) => t.status === 'FINISHED');
+  const finished = yearTrips.filter((t) => t.status === 'FINISHED');
 
   const wishes = (wishesQ.data ?? []).filter((w) => w.status !== 'ARCHIVED');
   const memberCount = familiesQ.data?.[0]?.memberCount ?? 0;
-
-  const monthTrips = list.filter(
-    (t) => t.startDate?.slice(5, 7) === String(month).padStart(2, '0'),
-  );
 
   return (
     <PageLayout title="年度规划" sub="把想去的地方，排进一年的行程里" badge={String(year)}>
@@ -173,7 +174,7 @@ export function PlanPage() {
       {/* ② 统计三宫格 */}
       <View className="stat-grid">
         <View className="stat">
-          <Text className="stat__n">{list.length}</Text>
+          <Text className="stat__n">{yearTrips.length}</Text>
           <Text className="stat__cap">计划出行（次）</Text>
         </View>
         <View className="stat">
@@ -202,6 +203,8 @@ export function PlanPage() {
             const m = i + 1;
             const on = onMonths.has(m);
             const sel = m === month;
+            const monthHolidays = holidayRangesOfMonth(year, m);
+            const holidayBadge = formatMonthHolidayBadge(monthHolidays);
             return (
               <View className="cal-cell" key={label} onClick={() => setMonth(m)}>
                 <View
@@ -210,12 +213,23 @@ export function PlanPage() {
                   {m}
                 </View>
                 <Text className="cal-cell__label">{label}</Text>
+                {holidayBadge !== '' && <Text className="cal-cell__holiday">{holidayBadge}</Text>}
               </View>
             );
           })}
         </View>
 
         <View style={{ marginTop: 16 }}>
+          {selectedMonthHolidays.length > 0 && (
+            <View className="plan-holiday-bar">
+              <Text className="plan-holiday-bar__tag">本月假期</Text>
+              <Text className="plan-holiday-bar__text">
+                {selectedMonthHolidays
+                  .map((h) => `${h.name} ${formatHolidaySpan(h.from, h.to)}`)
+                  .join(' · ')}
+              </Text>
+            </View>
+          )}
           <Text style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-2)' }}>
             {month} 月 · {monthTrips.length} 个行程
           </Text>
