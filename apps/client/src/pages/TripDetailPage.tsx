@@ -35,6 +35,7 @@ import { Icon, TRANSPORT_ICON } from '../components/Icon';
 import { ItineraryContent } from '../components/ItineraryContent';
 import { MemoryCard } from '../components/MemoryCard';
 import { OutfitPanel } from '../components/OutfitPanel';
+import { TripReminderSection } from '../components/ReminderPanel';
 import { TripPosterSheet } from '../components/TripPosterSheet';
 import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
@@ -539,6 +540,8 @@ function TripDetailContent() {
           onCancel={() => setEditingTrip(false)}
         />
       )}
+
+      <TripReminderSection tripId={tripId} defaultDate={t.startDate ?? undefined} readonly={ro} />
 
       <View className="tabs">
         {(

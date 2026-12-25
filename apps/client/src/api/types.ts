@@ -813,3 +813,108 @@ export interface MemoryArchive {
     mediaCount: number;
   };
 }
+
+// ─── 出行提醒与订阅消息（对齐 notify 域 notify.schema.ts） ───────────
+
+/**
+ * 提醒投递方式（对齐后端 notify.schema.ts 的 delivery 枚举）：
+ * - NORMAL    ：到点推送（有订阅消息授权时走微信订阅消息）
+ * - TODO_ONLY ：仅站内待办提醒，不推微信消息（未授权 / H5 / 降级态）
+ */
+export type SubscribeDelivery = 'NORMAL' | 'TODO_ONLY';
+
+/** 提醒状态 */
+export type ReminderStatus = 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
+
+/** 订阅消息授权状态（对齐 registerSubscriptionSchema） */
+export type SubscriptionStatus = 'GRANTED' | 'EXPIRED' | 'REVOKED';
+
+/** 出行提醒任务（与后端 reminderTask 行 + serializeRow 输出一字不差） */
+export interface ReminderTask {
+  id: string;
+  receiverId: string;
+  createdBy: string;
+  tripId: string | null;
+  subscriptionId: string | null;
+  title: string;
+  content: string | null;
+  /** 本地时间对应的 ISO 字符串（如 2026-10-01T09:00:00.000Z） */
+  remindAt: string;
+  tz: string;
+  channel: string;
+  delivery: SubscribeDelivery;
+  mergedGroupId: string | null;
+  status: ReminderStatus;
+  readAt: string | null;
+  sentAt: string | null;
+  retryCount: number;
+  /** 乐观锁版本号（PATCH /reminders/:id 必传） */
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 新增提醒入参（POST /reminders） */
+export interface ReminderCreateInput {
+  /** 接收人 ID（一般为当前用户 id 或代管成员 id） */
+  receiverId: string;
+  tripId?: string;
+  subscriptionId?: string;
+  title: string;
+  content?: string;
+  /** 本地时间 YYYY-MM-DDTHH:mm */
+  remindAt: string;
+  tz?: string;
+  delivery?: SubscribeDelivery;
+}
+
+/** 更新提醒入参（PATCH /reminders/:id） */
+export interface ReminderUpdateInput {
+  version: number;
+  title?: string;
+  content?: string | null;
+  /** 本地时间 YYYY-MM-DDTHH:mm */
+  remindAt?: string;
+  tz?: string;
+  delivery?: SubscribeDelivery;
+  status?: ReminderStatus;
+}
+
+/** 查询提醒列表入参（GET /reminders） */
+export interface ReminderListQuery {
+  receiverId?: string;
+  tripId?: string;
+  status?: ReminderStatus;
+  dueOnly?: boolean;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/** 批量标记已读结果（POST /reminders/mark-read） */
+export interface MarkRemindersReadResult {
+  updated: number;
+  readAt: string;
+}
+
+/** 订阅消息授权记录（notifySubscription 行） */
+export interface NotifySubscription {
+  id: string;
+  userId: string;
+  templateId: string;
+  status: SubscriptionStatus;
+  grantedAt: string | null;
+  expireAt: string | null;
+  remainCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 登记订阅消息授权入参（POST /subscriptions） */
+export interface RegisterSubscriptionInput {
+  templateId: string;
+  status: SubscriptionStatus;
+  expireAt?: string;
+  remainCount?: number;
+}

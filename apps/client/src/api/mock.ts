@@ -35,9 +35,11 @@ import type {
   MediaAsset,
   MemoryArchive,
   MemorySnapshot,
+  NotifySubscription,
   Outfit,
   PhotoMemoryGroup,
   PresignUploadResult,
+  ReminderTask,
   Trip,
   TripDetail,
   TripInvite,
@@ -739,6 +741,33 @@ const MEMORIES: MemoryArchive[] = [
   },
 ];
 
+/** 出行提醒种子（Mock 状态可增删改、标已读） */
+const REMINDERS: ReminderTask[] = [
+  {
+    id: '1001',
+    receiverId: '1',
+    createdBy: '1',
+    tripId: '102',
+    subscriptionId: null,
+    title: '出发前一晚收拾全家人行李',
+    content: '重点核对身份证、儿童保温杯和常备药',
+    remindAt: '2027-02-13T20:00:00.000Z',
+    tz: 'Asia/Shanghai',
+    channel: 'SUBSCRIBE',
+    delivery: 'TODO_ONLY',
+    mergedGroupId: null,
+    status: 'PENDING',
+    readAt: null,
+    sentAt: null,
+    retryCount: 0,
+    version: 0,
+    createdAt: '2026-10-01T08:00:00.000Z',
+    updatedAt: '2026-10-01T08:00:00.000Z',
+  },
+];
+
+const SUBSCRIPTIONS: NotifySubscription[] = [];
+
 /**
  * Mock 汇率表（1 CNY = X 外币），2026-10 的近似值。
  *
@@ -834,6 +863,8 @@ const seq = {
   outfit: 952,
   media: 603,
   memory: 901,
+  reminder: 1001,
+  subscription: 1100,
 };
 
 function nextId(key: keyof typeof seq): string {
@@ -949,6 +980,8 @@ const state = {
   media: [...MEDIA],
   memories: [...MEMORIES],
   memorySnapshots: { ...MEMORY_SNAPSHOTS },
+  reminders: [...REMINDERS],
+  subscriptions: [...SUBSCRIPTIONS],
 };
 
 /**
@@ -2345,6 +2378,127 @@ export function createMockClient(): ApiClient {
       state.memories.unshift(memory);
       state.memorySnapshots[memory.id] = snapshot;
       return respond({ memory, snapshot, created: true });
+    },
+
+    // ---- notify（出行提醒与订阅消息） ----
+    async listReminders(query) {
+      let list = [...state.reminders];
+      if (query?.receiverId !== undefined) {
+        list = list.filter((r) => r.receiverId === query.receiverId);
+      }
+      if (query?.tripId !== undefined) {
+        list = list.filter((r) => r.tripId === query.tripId);
+      }
+      if (query?.status !== undefined) {
+        list = list.filter((r) => r.status === query.status);
+      }
+      if (query?.dueOnly === true) {
+        list = list.filter((r) => r.status === 'PENDING');
+      }
+      if (query?.from !== undefined) {
+        list = list.filter((r) => r.remindAt.slice(0, 10) >= query.from!);
+      }
+      if (query?.to !== undefined) {
+        list = list.filter((r) => r.remindAt.slice(0, 10) <= query.to!);
+      }
+      list.sort((a, b) => a.remindAt.localeCompare(b.remindAt));
+      if (query?.page !== undefined || query?.pageSize !== undefined) {
+        const page = Math.max(1, query?.page ?? 1);
+        const pageSize = Math.max(1, Math.min(100, query?.pageSize ?? 20));
+        const start = (page - 1) * pageSize;
+        list = list.slice(start, start + pageSize);
+      }
+      return respond(list);
+    },
+    async createReminder(input) {
+      const now = new Date().toISOString();
+      const item: ReminderTask = {
+        id: nextId('reminder'),
+        receiverId: input.receiverId,
+        createdBy: ME.id,
+        tripId: input.tripId ?? null,
+        subscriptionId: input.subscriptionId ?? null,
+        title: input.title,
+        content: input.content !== undefined && input.content !== '' ? input.content : null,
+        remindAt: `${input.remindAt}:00.000Z`,
+        tz: input.tz ?? ME.homeTimezone ?? 'Asia/Shanghai',
+        channel: 'SUBSCRIBE',
+        delivery: input.delivery ?? 'NORMAL',
+        mergedGroupId: null,
+        status: 'PENDING',
+        readAt: null,
+        sentAt: null,
+        retryCount: 0,
+        version: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.reminders.push(item);
+      return respond(item);
+    },
+    async updateReminder(id, input) {
+      const r = state.reminders.find((x) => x.id === id);
+      if (!r) throw new ApiError(404, '提醒不存在');
+      if (r.version !== input.version) {
+        throw new ApiError(409, '版本冲突，请刷新后重试');
+      }
+      if (input.title !== undefined) r.title = input.title;
+      if (input.content !== undefined) r.content = input.content;
+      if (input.remindAt !== undefined) r.remindAt = `${input.remindAt}:00.000Z`;
+      if (input.tz !== undefined) r.tz = input.tz;
+      if (input.delivery !== undefined) r.delivery = input.delivery;
+      if (input.status !== undefined) r.status = input.status;
+      r.version += 1;
+      r.updatedAt = new Date().toISOString();
+      return respond({ ...r });
+    },
+    async deleteReminder(id) {
+      const i = state.reminders.findIndex((x) => x.id === id);
+      if (i < 0) throw new ApiError(404, '提醒不存在');
+      state.reminders.splice(i, 1);
+      await delay();
+    },
+    async markRemindersRead(reminderIds) {
+      const now = new Date().toISOString();
+      let updated = 0;
+      for (const id of reminderIds) {
+        const r = state.reminders.find((x) => x.id === id);
+        if (!r || r.receiverId !== ME.id) continue;
+        r.readAt = now;
+        r.updatedAt = now;
+        updated += 1;
+      }
+      return respond({ updated, readAt: now });
+    },
+    async registerReminderSubscription(input) {
+      const now = new Date().toISOString();
+      const existing = state.subscriptions.find(
+        (s) => s.userId === ME.id && s.templateId === input.templateId,
+      );
+      if (existing) {
+        existing.status = input.status;
+        if (input.status === 'GRANTED') existing.grantedAt = now;
+        if (input.expireAt !== undefined) existing.expireAt = input.expireAt;
+        if (input.remainCount !== undefined) existing.remainCount = input.remainCount;
+        existing.updatedAt = now;
+        return respond({ ...existing });
+      }
+      const sub: NotifySubscription = {
+        id: nextId('subscription'),
+        userId: ME.id,
+        templateId: input.templateId,
+        status: input.status,
+        grantedAt: input.status === 'GRANTED' ? now : null,
+        expireAt: input.expireAt ?? null,
+        remainCount: input.remainCount ?? (input.status === 'GRANTED' ? 1 : 0),
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.subscriptions.push(sub);
+      return respond(sub);
+    },
+    async listReminderSubscriptions() {
+      return respond(state.subscriptions.filter((s) => s.userId === ME.id));
     },
   };
 }

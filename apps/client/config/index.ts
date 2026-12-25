@@ -45,6 +45,9 @@ export default defineConfig({
   plugins: [],
   defineConstants: {
     'process.env.API_BASE_URL': JSON.stringify(apiBaseUrl),
+    'process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID': JSON.stringify(
+      process.env.WECHAT_SUBSCRIBE_TEMPLATE_ID ?? '',
+    ),
   },
   copy: {
     /**

@@ -36,16 +36,23 @@ import type {
   Item,
   JoinFamilyResult,
   JoinTripResult,
+  MarkRemindersReadResult,
   MediaAsset,
   MemoryArchive,
   MemorySnapshot,
   MemoryType,
+  NotifySubscription,
   Outfit,
   OutfitCreateInput,
   OutfitUpdateInput,
   PhotoMemoryGroup,
   PresignUploadResult,
   RateTier,
+  RegisterSubscriptionInput,
+  ReminderCreateInput,
+  ReminderListQuery,
+  ReminderTask,
+  ReminderUpdateInput,
   TransportMode,
   Trip,
   TripAccessLevel,
@@ -573,6 +580,22 @@ export interface ApiClient {
     snapshot: MemorySnapshot;
     created: boolean;
   }>;
+
+  // ---- notify（出行提醒与订阅消息） ----
+  /** GET /reminders —— 列出可见提醒 */
+  listReminders(query?: ReminderListQuery): Promise<ReminderTask[]>;
+  /** POST /reminders —— 创建提醒任务 */
+  createReminder(input: ReminderCreateInput): Promise<ReminderTask>;
+  /** PATCH /reminders/:id —— 更新提醒任务 */
+  updateReminder(id: string, input: ReminderUpdateInput): Promise<ReminderTask>;
+  /** DELETE /reminders/:id —— 删除提醒任务 */
+  deleteReminder(id: string): Promise<void>;
+  /** POST /reminders/mark-read —— 批量标记提醒为已读 */
+  markRemindersRead(reminderIds: string[]): Promise<MarkRemindersReadResult>;
+  /** POST /subscriptions —— 登记微信订阅消息授权 */
+  registerReminderSubscription(input: RegisterSubscriptionInput): Promise<NotifySubscription>;
+  /** GET /subscriptions —— 查询我的订阅消息授权状态 */
+  listReminderSubscriptions(): Promise<NotifySubscription[]>;
 }
 
 /** 从信封中取 data；code 非 0 抛 ApiError */

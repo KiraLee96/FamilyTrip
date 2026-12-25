@@ -43,9 +43,18 @@ import type {
   MediaAsset,
   MemoryArchive,
   MemorySnapshot,
+  NotifySubscription,
   Outfit,
   PresignUploadResult,
   RateTier,
+  RegisterSubscriptionInput,
+  ReminderCreateInput,
+  ReminderListQuery,
+  ReminderStatus,
+  ReminderTask,
+  ReminderUpdateInput,
+  SubscribeDelivery,
+  SubscriptionStatus,
   TransportMode,
   Trip,
   TripAccessLevel,
@@ -671,6 +680,54 @@ function parseTemplateItems(src: unknown): ChecklistTemplateItem[] {
     });
   }
   return out;
+}
+
+function toReminderTask(raw: Record<string, unknown>): ReminderTask {
+  const deliveryRaw = asString(raw['delivery']);
+  const delivery: SubscribeDelivery = deliveryRaw === 'TODO_ONLY' ? 'TODO_ONLY' : 'NORMAL';
+  const statusRaw = asString(raw['status']);
+  const status: ReminderStatus =
+    statusRaw === 'SENT' || statusRaw === 'CANCELLED' || statusRaw === 'FAILED'
+      ? statusRaw
+      : 'PENDING';
+  return {
+    id: asString(raw['id']),
+    receiverId: asString(raw['receiverId']),
+    createdBy: asString(raw['createdBy']),
+    tripId: optString(raw['tripId']) ?? null,
+    subscriptionId: optString(raw['subscriptionId']) ?? null,
+    title: asString(raw['title']),
+    content: optString(raw['content']) ?? null,
+    remindAt: asString(raw['remindAt']),
+    tz: asString(raw['tz']) || 'Asia/Shanghai',
+    channel: asString(raw['channel']) || 'SUBSCRIBE',
+    delivery,
+    mergedGroupId: optString(raw['mergedGroupId']) ?? null,
+    status,
+    readAt: optString(raw['readAt']) ?? null,
+    sentAt: optString(raw['sentAt']) ?? null,
+    retryCount: asNumber(raw['retryCount']),
+    version: asNumber(raw['version']),
+    createdAt: asString(raw['createdAt']),
+    updatedAt: asString(raw['updatedAt']),
+  };
+}
+
+function toNotifySubscription(raw: Record<string, unknown>): NotifySubscription {
+  const statusRaw = asString(raw['status']);
+  const status: SubscriptionStatus =
+    statusRaw === 'EXPIRED' || statusRaw === 'REVOKED' ? statusRaw : 'GRANTED';
+  return {
+    id: asString(raw['id']),
+    userId: asString(raw['userId']),
+    templateId: asString(raw['templateId']),
+    status,
+    grantedAt: optString(raw['grantedAt']) ?? null,
+    expireAt: optString(raw['expireAt']) ?? null,
+    remainCount: asNumber(raw['remainCount']),
+    createdAt: asString(raw['createdAt']),
+    updatedAt: asString(raw['updatedAt']),
+  };
 }
 
 /**
@@ -1687,6 +1744,78 @@ export function createHttpClient(): ApiClient {
         '/memories/generate-annual',
         { familyId, year, rebuild: false },
       );
+    },
+
+    // ---- notify（出行提醒与订阅消息） ----
+    listReminders: async (query?: ReminderListQuery) => {
+      const parts: string[] = [];
+      if (query?.receiverId !== undefined)
+        parts.push(`receiverId=${encodeURIComponent(query.receiverId)}`);
+      if (query?.tripId !== undefined) parts.push(`tripId=${encodeURIComponent(query.tripId)}`);
+      if (query?.status !== undefined) parts.push(`status=${encodeURIComponent(query.status)}`);
+      if (query?.dueOnly !== undefined) parts.push(`dueOnly=${String(query.dueOnly)}`);
+      if (query?.from !== undefined) parts.push(`from=${encodeURIComponent(query.from)}`);
+      if (query?.to !== undefined) parts.push(`to=${encodeURIComponent(query.to)}`);
+      if (query?.page !== undefined) parts.push(`page=${query.page}`);
+      if (query?.pageSize !== undefined) parts.push(`pageSize=${query.pageSize}`);
+      const qs = parts.length > 0 ? `?${parts.join('&')}` : '';
+      const rows = await requestList<Record<string, unknown>>('GET', `/reminders${qs}`);
+      return rows.map(toReminderTask);
+    },
+    createReminder: async (input: ReminderCreateInput) => {
+      const body: Record<string, unknown> = {
+        receiverId: input.receiverId,
+        title: input.title,
+        remindAt: input.remindAt,
+        delivery: input.delivery ?? 'NORMAL',
+        ...(input.tripId !== undefined ? { tripId: input.tripId } : {}),
+        ...(input.subscriptionId !== undefined ? { subscriptionId: input.subscriptionId } : {}),
+        ...(input.content !== undefined && input.content !== '' ? { content: input.content } : {}),
+        ...(input.tz !== undefined ? { tz: input.tz } : {}),
+      };
+      const r = await request<{ reminder: Record<string, unknown> }>('POST', '/reminders', body);
+      return toReminderTask(r.reminder);
+    },
+    updateReminder: async (id: string, input: ReminderUpdateInput) => {
+      const body: Record<string, unknown> = { version: input.version };
+      if (input.title !== undefined) body.title = input.title;
+      if (input.content !== undefined) body.content = input.content;
+      if (input.remindAt !== undefined) body.remindAt = input.remindAt;
+      if (input.tz !== undefined) body.tz = input.tz;
+      if (input.delivery !== undefined) body.delivery = input.delivery;
+      if (input.status !== undefined) body.status = input.status;
+      const r = await request<{ reminder: Record<string, unknown> }>(
+        'PATCH',
+        `/reminders/${id}`,
+        body,
+      );
+      return toReminderTask(r.reminder);
+    },
+    deleteReminder: async (id: string) => {
+      await requestVoid('DELETE', `/reminders/${id}`);
+    },
+    markRemindersRead: async (reminderIds: string[]) => {
+      const r = await request<{ updated?: unknown; readAt?: unknown }>(
+        'POST',
+        '/reminders/mark-read',
+        { reminderIds },
+      );
+      return {
+        updated: asNumber(r.updated),
+        readAt: asString(r.readAt),
+      };
+    },
+    registerReminderSubscription: async (input: RegisterSubscriptionInput) => {
+      const r = await request<{ subscription: Record<string, unknown> }>(
+        'POST',
+        '/subscriptions',
+        input,
+      );
+      return toNotifySubscription(r.subscription);
+    },
+    listReminderSubscriptions: async () => {
+      const rows = await requestList<Record<string, unknown>>('GET', '/subscriptions');
+      return rows.map(toNotifySubscription);
     },
   };
 }

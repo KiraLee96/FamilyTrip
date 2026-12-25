@@ -32,6 +32,7 @@ import { Icon } from '../components/Icon';
 import { ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { PhotoCover } from '../components/PhotoCover';
+import { PendingRemindersCard } from '../components/ReminderPanel';
 import { MONTH_LABELS, WISH_STATUS_TEXT, daysUntil, shortDate } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
 import { useSession } from '../hooks/useSession';
@@ -45,6 +46,7 @@ export function HomePage() {
 
   const me = useSession();
   const [relogining, setRelogining] = useState(false);
+  const [reminderRefreshKey, setReminderRefreshKey] = useState(0);
 
   const tripsQ = useAsync(
     useCallback(() => api.listTrips(), []),
@@ -64,6 +66,7 @@ export function HomePage() {
       return;
     }
     tripsQ.reload();
+    setReminderRefreshKey((k) => k + 1);
   });
 
   // http 模式且未拿到登录态：bootstrap 静默登录失败，给手动重试入口。
@@ -124,6 +127,8 @@ export function HomePage() {
       }
     >
       {sessionCard}
+
+      <PendingRemindersCard refreshKey={reminderRefreshKey} />
 
       {primary ? <NextStopCard trip={primary} /> : <NextStopEmpty />}
 
