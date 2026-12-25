@@ -231,7 +231,7 @@ describe('P0-1 · PATCH /checklists/templates/:id', () => {
     expect(okByB.httpStatus).toBe(200);
   });
 
-  it('⑤ items 传 201 条 → 校验失败；超过 64 字的名称同样被拒', async () => {
+  it('⑤ items 传 201 条 → 正常保存；超过 64 字的名称仍被拒', async () => {
     const app = freshApp();
     const s = await scaffold(app, 'tpl5');
     const tpl = await createTemplate(app, s, {
@@ -241,7 +241,16 @@ describe('P0-1 · PATCH /checklists/templates/:id', () => {
       items: [],
     });
 
-    const tooMany = await app.dispatch(
+    const badName = await app.dispatch(
+      req('PATCH', `/checklists/templates/${tpl.id}`, {
+        token: s.token,
+        body: { version: 0, name: 'x'.repeat(65) },
+      }),
+    );
+    // 项目统一口径：校验失败 = 4001（HTTP 422），不是裸 400
+    expect(badName.envelope.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const many = await app.dispatch(
       req('PATCH', `/checklists/templates/${tpl.id}`, {
         token: s.token,
         body: {
@@ -250,16 +259,8 @@ describe('P0-1 · PATCH /checklists/templates/:id', () => {
         },
       }),
     );
-    // 项目统一口径：校验失败 = 4001（HTTP 422），不是裸 400
-    expect(tooMany.envelope.code).toBe(ErrorCode.VALIDATION_FAILED);
-
-    const badName = await app.dispatch(
-      req('PATCH', `/checklists/templates/${tpl.id}`, {
-        token: s.token,
-        body: { version: 0, name: 'x'.repeat(65) },
-      }),
-    );
-    expect(badName.envelope.code).toBe(ErrorCode.VALIDATION_FAILED);
+    expect(many.httpStatus).toBe(200);
+    expect(mustOk<{ template: TemplateRow }>(many).template.items).toHaveLength(201);
   });
 
   it('空 PATCH（只给 version）→ 校验失败，不白涨 version', async () => {

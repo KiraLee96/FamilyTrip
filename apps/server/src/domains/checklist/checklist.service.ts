@@ -237,6 +237,7 @@ export class ChecklistService {
     lockedPlaceholderCount: number;
   }> {
     const page = normalizePageQuery(q.page, q.pageSize);
+    const showAll = q.page === undefined && q.pageSize === undefined;
     const visibleTrips = await this.visibleTripIds(userId);
 
     const all = await this.o.ctx.read.findMany('tripChecklistItem', { where: { deletedAt: null } });
@@ -276,7 +277,8 @@ export class ChecklistService {
     }
 
     const sorted = [...visible].sort((a, b) => Number(a['sort'] ?? 0) - Number(b['sort'] ?? 0));
-    const slice = sorted.slice(page.skip, page.skip + page.take);
+    // 清单页一次展示全部物品；只有调用方显式分页时才截取一页。
+    const slice = showAll ? sorted : sorted.slice(page.skip, page.skip + page.take);
 
     const items = slice.map((r) => this.withChecklistAliases(serializeRow(r, ITEM_BIGINT_FIELDS)));
 
@@ -295,7 +297,10 @@ export class ChecklistService {
 
     return {
       items: [...items, ...lockedPlaceholders],
-      meta: buildPageMeta(page, sorted.length) as unknown as Record<string, unknown>,
+      meta: buildPageMeta(
+        showAll ? { ...page, pageSize: slice.length } : page,
+        sorted.length,
+      ) as unknown as Record<string, unknown>,
       /** 私有项统计 —— 仅本人可见的数量，不暴露他人 */
       myPrivateCount: visible.filter((r) => r['ownerId'] === userId).length,
       /** ⚠️ 占位数量（不含任何私有内容），对齐 D5 口径 */

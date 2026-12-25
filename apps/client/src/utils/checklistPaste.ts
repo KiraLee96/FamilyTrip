@@ -27,9 +27,8 @@ const TRAILING_QTY = /(?:[x×*]\s*(\d{1,3})\s*$|[(（]\s*(\d{1,3})\s*[)）]\s*$|
 /**
  * 解析粘贴文本 → 条目数组。
  * @param raw 用户粘贴的原文
- * @param max 单次上限（与后端 createTemplateSchema.items.max(200) 对齐）
  */
-export function parsePastedItems(raw: string, max = 200): ChecklistTemplateItem[] {
+export function parsePastedItems(raw: string): ChecklistTemplateItem[] {
   const seen = new Map<string, number>();
   for (const line of raw.replace(/\r\n?/g, '\n').split('\n')) {
     let text = line.trim();
@@ -56,7 +55,6 @@ export function parsePastedItems(raw: string, max = 200): ChecklistTemplateItem[
 
     const prev = seen.get(text);
     if (prev === undefined) {
-      if (seen.size >= max) continue;
       seen.set(text, quantity);
     } else if (quantity > prev) {
       seen.set(text, quantity);

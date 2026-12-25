@@ -40,10 +40,20 @@ export default {
    * 时，真机调用直接 fail，选点弹窗根本不出现 —— 表现为「地图插件没了」。
    *
    * 🔴 除了这里，还必须在「微信公众平台 → 设置 → 服务内容声明 → 用户隐私保护
-   *    指引」里勾选「位置信息」用途，否则仍会报
+   *    指引」里勾选「收集你选择的位置信息」并填写用途，否则仍会报
    *    api scope is not declared in the privacy agreement。
    */
   requiredPrivateInfos: ['chooseLocation'],
+  /**
+   * 定位授权弹窗里的用途说明（微信限制 30 个字符）。
+   * 与后台「用户隐私保护指引」的用途保持一致：只用于行程地点选择与地图展示，
+   * 不读取手机当前位置，也不做导航、推荐或广告。
+   */
+  permission: {
+    'scope.userLocation': {
+      desc: '用于选择行程地点并在地图展示路线',
+    },
+  },
   window: {
     backgroundTextStyle: 'light',
     navigationBarBackgroundColor: '#f5f0e4',
