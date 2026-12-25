@@ -382,13 +382,7 @@ export interface ApiClient {
     items: ChecklistTemplateItem[];
   }): Promise<ChecklistTemplate>;
   /**
-   * PATCH /checklists/templates/:id —— 改模板（名称 / 条目整体替换）。
-   * 🆕 契约新增；**后端尚未提供该路由**（派发单 P0-1），
-   *    未上线前调用会拿到 404 同形错误，界面按「暂不可改」降级提示。
-   */
-  /**
-   * PATCH /checklists/templates/:id
-   * ============================================================================
+   * PATCH /checklists/templates/:id —— 改模板（名称 / 条目整体替换，version 走 CAS）。
    * 改条目时服务端会把变更**同步到引用了它、且尚未成行的行程**
    * （用户口径：未成行的要同步，已完成的不用改）。返回里的 `synced`
    * 就是这次同步的影响面，界面据此给一句人话提示；`synced` 缺省表示
@@ -398,10 +392,7 @@ export interface ApiClient {
     id: string,
     input: { version: number; name?: string; items?: ChecklistTemplateItem[] },
   ): Promise<{ template: ChecklistTemplate; synced?: TemplateSyncResult }>;
-  /**
-   * DELETE /checklists/templates/:id —— 删整套长期清单。
-   * 🆕 契约新增；**后端尚未提供该路由**（派发单 P0-2）。
-   */
+  /** DELETE /checklists/templates/:id —— 删整套长期清单。 */
   deleteChecklistTemplate(id: string): Promise<void>;
   /**
    * POST /checklists/templates/apply —— 把一套长期清单引用到某行程。

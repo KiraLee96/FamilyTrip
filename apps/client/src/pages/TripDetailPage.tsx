@@ -49,12 +49,14 @@ import { rangeText } from '../utils/calendar';
 import {
   EXPENSE_CURRENCIES,
   formatAmountNumber,
+  formatCurrencyAmount,
   formatExpenseAmounts,
   formatRate,
   getCurrencyOption,
   isPositiveRate,
   previewExpenseCny,
 } from '../utils/fx';
+import { buildCategoryCompare } from '../utils/expenseCompare';
 import {
   findTripConflicts,
   findTripsNeedingMembers,
@@ -613,6 +615,7 @@ function TripDetailContent() {
             familyId={t.familyId}
             readonly={contentRo}
             trip={t}
+            memberCount={tripMembers.length > 0 ? tripMembers.length : t.memberCount}
             onTripChanged={trip.reload}
           />
         )}
@@ -2810,6 +2813,7 @@ function ExpenseTab({
   familyId,
   readonly = false,
   trip,
+  memberCount,
   onTripChanged,
 }: {
   tripId: string;
@@ -2818,6 +2822,8 @@ function ExpenseTab({
   readonly?: boolean;
   /** 行程本体（取 budgetMinor 与 version —— 预算走 PATCH /trips/:id 的 CAS） */
   trip: Trip;
+  /** 本趟同行人数（优先取行程详情成员数，缺省回退 trip.memberCount 或 1） */
+  memberCount?: number;
   /** 预算保存成功后让外层重拉行程（version 会变，不重拉下次一定 409） */
   onTripChanged: () => void;
 }) {
@@ -2845,7 +2851,13 @@ function ExpenseTab({
   };
 
   const maxMember = Math.max(...(s?.byMember ?? []).map((m) => Number(m.amountCny)), 1);
-  const maxCat = Math.max(...(s?.byCategory ?? []).map((m) => Number(m.amountCny)), 1);
+  const categoryCompare = buildCategoryCompare({
+    byCategory: s?.byCategory ?? [],
+    expenses: items,
+    totalCny: s?.totalCny ?? '0',
+    memberCount: memberCount ?? trip.memberCount ?? 1,
+    budgetMinor: trip.budgetMinor ?? null,
+  });
 
   return (
     <>
@@ -2893,24 +2905,69 @@ function ExpenseTab({
           </>
         )}
 
-        {(s?.byCategory ?? []).length > 0 && (
+        {categoryCompare.rows.length > 0 && (
           <>
-            <Text className="section-title" style={{ margin: '16px 0 9px' }}>
-              按类目
-            </Text>
-            <View className="bars">
-              {(s?.byCategory ?? []).map((m) => (
-                <View className="bar__row" key={m.category}>
-                  <Text className="bar__name">{m.category}</Text>
-                  <View className="bar__track">
+            <View className="row-between" style={{ margin: '16px 0 9px' }}>
+              <Text className="section-title" style={{ margin: 0 }}>
+                按类目
+              </Text>
+              <Text className="muted" style={{ fontSize: 11.5 }}>
+                按 {categoryCompare.memberCount} 人均摊
+              </Text>
+            </View>
+            <View className="exp-compare">
+              <View className="exp-compare__head">
+                <Text className="exp-compare__col exp-compare__col--cat">类目</Text>
+                <Text className="exp-compare__col exp-compare__col--cnt">笔数</Text>
+                <Text className="exp-compare__col exp-compare__col--amt">金额</Text>
+                <Text className="exp-compare__col exp-compare__col--pct">占比</Text>
+                <Text className="exp-compare__col exp-compare__col--avg">人均</Text>
+              </View>
+              {categoryCompare.rows.map((row) => (
+                <View className="exp-compare__item" key={row.category}>
+                  <View className="exp-compare__row">
+                    <View className="exp-compare__col exp-compare__col--cat">
+                      <Text className="exp-compare__cat-name">{row.category}</Text>
+                      {row.budgetPercent !== null && (
+                        <Text className="exp-compare__budget-sub">
+                          占预算 {row.budgetPercent.toFixed(1)}%
+                        </Text>
+                      )}
+                    </View>
+                    <Text className="exp-compare__col exp-compare__col--cnt">{row.count} 笔</Text>
+                    <Text className="exp-compare__col exp-compare__col--amt">
+                      {formatCurrencyAmount(row.amountCny, 'CNY')}
+                    </Text>
+                    <Text className="exp-compare__col exp-compare__col--pct">
+                      {row.sharePercent.toFixed(1)}%
+                    </Text>
+                    <Text className="exp-compare__col exp-compare__col--avg">
+                      {formatCurrencyAmount(row.perPersonCny, 'CNY')}
+                    </Text>
+                  </View>
+                  <View className="exp-compare__bar">
                     <View
-                      className="bar__fill"
-                      style={{ width: `${(Number(m.amountCny) / maxCat) * 100}%` }}
+                      className="exp-compare__bar-fill"
+                      style={{ width: `${Math.min(100, row.sharePercent)}%` }}
                     />
                   </View>
-                  <Text className="bar__val">¥{m.amountCny}</Text>
                 </View>
               ))}
+              <View className="exp-compare__foot">
+                <Text className="exp-compare__col exp-compare__col--cat">合计</Text>
+                <Text className="exp-compare__col exp-compare__col--cnt">
+                  {categoryCompare.totalCount} 笔
+                </Text>
+                <Text className="exp-compare__col exp-compare__col--amt">
+                  {formatCurrencyAmount(categoryCompare.totalCny, 'CNY')}
+                </Text>
+                <Text className="exp-compare__col exp-compare__col--pct">
+                  {Number(categoryCompare.totalCny) > 0 ? '100%' : '0%'}
+                </Text>
+                <Text className="exp-compare__col exp-compare__col--avg">
+                  {formatCurrencyAmount(categoryCompare.totalPerPersonCny, 'CNY')}
+                </Text>
+              </View>
             </View>
           </>
         )}

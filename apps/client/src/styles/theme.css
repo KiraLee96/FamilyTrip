@@ -1787,6 +1787,107 @@ p {
   color: var(--text-2);
 }
 
+.exp-compare {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-sunk);
+  overflow: hidden;
+}
+
+.exp-compare__head,
+.exp-compare__row,
+.exp-compare__foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px;
+}
+
+.exp-compare__head {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.exp-compare__item {
+  border-bottom: 1px solid var(--line);
+}
+
+.exp-compare__row {
+  padding-bottom: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.exp-compare__bar {
+  height: 3px;
+  margin: 0 10px 7px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.exp-compare__bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6f9dff, var(--primary));
+}
+
+.exp-compare__foot {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--card);
+}
+
+.exp-compare__col {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.exp-compare__col--cat {
+  flex: 1.05 1 0;
+  min-width: 44px;
+  white-space: normal;
+}
+
+.exp-compare__cat-name {
+  display: block;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.exp-compare__budget-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.exp-compare__col--cnt {
+  flex: 0.65 1 0;
+  text-align: center;
+}
+
+.exp-compare__col--amt {
+  flex: 1.35 1 0;
+  text-align: right;
+}
+
+.exp-compare__col--pct {
+  flex: 0.85 1 0;
+  text-align: right;
+}
+
+.exp-compare__col--avg {
+  flex: 1.25 1 0;
+  text-align: right;
+}
+
 .exp {
   display: flex;
   align-items: center;

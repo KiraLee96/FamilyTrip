@@ -1456,9 +1456,9 @@ export function createHttpClient(): ApiClient {
       return toChecklistTemplate(r.template);
     },
     /**
-     * PATCH /checklists/templates/:id —— 后端尚未实现（派发单 P0-1）。
-     * 这里按最终契约定稿：条目整体替换（items 传数组 = 覆盖），version 走 CAS。
-     * 未上线时后端 dispatcher 回 4040「资源不存在」，界面按不可用降级提示。
+     * PATCH /checklists/templates/:id —— 更新长期清单模板（名称或条目整体替换，version 走 CAS）。
+     * 后端已在 `checklist.controller.ts` 实现：条目变更时会同步到引用了该模板且尚未成行的行程，
+     * 并在 `synced` 中返回影响范围；只改名字时不返回 `synced`。
      */
     updateChecklistTemplate: async (id, input) => {
       const r = await request<{ template: Record<string, unknown>; synced?: unknown }>(
@@ -1486,7 +1486,7 @@ export function createHttpClient(): ApiClient {
           : {}),
       };
     },
-    /** DELETE /checklists/templates/:id —— 后端尚未实现（派发单 P0-2） */
+    /** DELETE /checklists/templates/:id —— 删除长期清单模板（已在 `checklist.controller.ts` 实现） */
     deleteChecklistTemplate: async (id) => {
       await requestVoid('DELETE', `/checklists/templates/${id}`);
     },
