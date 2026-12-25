@@ -10,7 +10,7 @@
  *
  * 微信侧前置（缺一不可，见 app.config.ts 的 requiredPrivateInfos 注释）：
  *   1. app.json 声明 requiredPrivateInfos: ['chooseLocation']
- *   2. 微信公众平台 → 用户隐私保护指引 → 勾选「位置信息」
+ *   2. 微信公众平台 → 用户隐私保护指引 → 勾选「收集你选择的位置信息」并填写用途
  *   3. 用户同意隐私协议（requirePrivacyAuthorize）
  *   4. scope.userLocation 定位授权（getSetting / authorize）
  */

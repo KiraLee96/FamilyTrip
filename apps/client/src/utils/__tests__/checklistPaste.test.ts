@@ -49,8 +49,8 @@ describe('parsePastedItems · 粘贴清洗', () => {
     expect(out[0]?.name.length).toBe(64);
   });
 
-  it('超出上限的行被丢弃（默认 200）', () => {
+  it('粘贴多少条都保留，不设数量上限', () => {
     const raw = Array.from({ length: 210 }, (_, i) => `物品${i}`).join('\n');
-    expect(parsePastedItems(raw)).toHaveLength(200);
+    expect(parsePastedItems(raw)).toHaveLength(210);
   });
 });

@@ -15,36 +15,32 @@ const idInput = z
   .transform((v) => String(v))
   .refine((s) => /^\d+$/.test(s), { message: 'ID 必须为正整数字符串' });
 
-export const createChecklistItemSchema = z
-  .object({
-    tripId: idInput,
-    familyId: idInput,
-    name: z.string().min(1, '物品名不能为空').max(64),
-    quantity: z.coerce.number().int().min(1).max(9999).default(1),
-    sort: z.coerce.number().int().default(0),
-    /** SHARED = 全员共用；PERSONAL = 个人专属 */
-    scope: z.enum(['SHARED', 'PERSONAL']).default('SHARED'),
-    /**
-     * 2026-10-27 需求③：清单分两类，语义完全不同，不能混着排。
-     *   TODO —— 「要做的事」（订门票、办签证、给猫找寄养）
-     *   PACK —— 「要带的东西」（身份证、充电宝 x2）
-     * 缺省 PACK：历史数据全是打包物品，且老客户端不传这个字段。
-     */
-    kind: z.enum(['TODO', 'PACK']).default('PACK'),
-    /**
-     * 物品分组（issue #32）：证件 / 电子 / 衣物……与长期清单条目的 `category` 同口径。
-     * 不锁枚举（家庭自建分组不该被后端拒），宽度与 `trip_checklist_item.category`、
-     * `items_json[].category` 一致（16）。不传 = 未分组。
-     */
-    category: z.string().trim().min(1).max(16).optional(),
-    /** PERSONAL 时必填（或取操作者） */
-    ownerId: idInput.optional(),
-    /** 从模板生成（可选） */
-    templateId: idInput.optional(),
-  })
-  .refine((v) => v.scope !== 'PERSONAL' || v.ownerId !== undefined, {
-    message: 'PERSONAL 清单项必须指定 ownerId',
-  });
+export const createChecklistItemSchema = z.object({
+  tripId: idInput,
+  familyId: idInput,
+  name: z.string().min(1, '物品名不能为空').max(64),
+  quantity: z.coerce.number().int().min(1).max(9999).default(1),
+  sort: z.coerce.number().int().default(0),
+  /** SHARED = 全员共用；PERSONAL = 个人专属 */
+  scope: z.enum(['SHARED', 'PERSONAL']).default('SHARED'),
+  /**
+   * 2026-10-27 需求③：清单分两类，语义完全不同，不能混着排。
+   *   TODO —— 「要做的事」（订门票、办签证、给猫找寄养）
+   *   PACK —— 「要带的东西」（身份证、充电宝 x2）
+   * 缺省 PACK：历史数据全是打包物品，且老客户端不传这个字段。
+   */
+  kind: z.enum(['TODO', 'PACK']).default('PACK'),
+  /**
+   * 物品分组（issue #32）：证件 / 电子 / 衣物……与长期清单条目的 `category` 同口径。
+   * 不锁枚举（家庭自建分组不该被后端拒），宽度与 `trip_checklist_item.category`、
+   * `items_json[].category` 一致（16）。不传 = 未分组。
+   */
+  category: z.string().trim().min(1).max(16).optional(),
+  /** PERSONAL 时可省略，服务端取当前登录用户；归属由 token 推导 */
+  ownerId: idInput.optional(),
+  /** 从模板生成（可选） */
+  templateId: idInput.optional(),
+});
 
 export type CreateChecklistItemInput = z.infer<typeof createChecklistItemSchema>;
 
@@ -125,7 +121,6 @@ export const createTemplateSchema = z.object({
         category: z.string().trim().min(1).max(16).optional(),
       }),
     )
-    .max(200)
     .default([]),
 });
 
@@ -154,7 +149,6 @@ export const updateTemplateSchema = z
           category: z.string().trim().min(1).max(16).optional(),
         }),
       )
-      .max(200, '单套清单最多 200 条')
       .optional(),
   })
   .refine((v) => v.name !== undefined || v.items !== undefined, {
