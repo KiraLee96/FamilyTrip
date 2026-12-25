@@ -25,6 +25,11 @@ import type {
   ApplyTemplateResult,
   AuthSession,
   BatchExpenseResult,
+  Booking,
+  BookingCreateInput,
+  BookingStatus,
+  BookingType,
+  BookingUpdateInput,
   ChecklistItem,
   ChecklistTemplate,
   ChecklistTemplateItem,
@@ -34,6 +39,8 @@ import type {
   Family,
   FamilyDetail,
   FamilyMember,
+  FindBookingByOrderNoInput,
+  FindBookingByOrderNoResult,
   FxRate,
   ItineraryBlock,
   ItineraryItem,
@@ -529,6 +536,100 @@ function toTripInvite(raw: Record<string, unknown>): TripInvite {
     tripId: asString(raw['tripId']),
     inviteCode: asString(raw['inviteCode']),
     updatedAt: asString(raw['updatedAt']),
+  };
+}
+
+const BOOKING_TYPES: readonly BookingType[] = [
+  'FLIGHT',
+  'TRAIN',
+  'HOTEL',
+  'CAR',
+  'TICKET',
+  'OTHER',
+];
+const BOOKING_STATUSES: readonly BookingStatus[] = [
+  'PENDING',
+  'CONFIRMED',
+  'CANCELLED',
+  'REFUNDED',
+];
+const BOOKING_MINOR_UNIT: Record<string, number> = {
+  CNY: 2,
+  USD: 2,
+  EUR: 2,
+  HKD: 2,
+  JPY: 0,
+  KRW: 0,
+  BHD: 3,
+  KWD: 3,
+};
+
+function minorToBookingAmount(v: unknown, currency: string): string | undefined {
+  if (v === null || v === undefined || v === '') return undefined;
+  const raw = asString(v).trim();
+  if (raw === '') return undefined;
+  const unit = BOOKING_MINOR_UNIT[currency.toUpperCase()] ?? 2;
+  if (/^\d+$/.test(raw)) {
+    if (unit === 0) return raw.replace(/^0+(?=\d)/, '');
+    const padded = raw.padStart(unit + 1, '0');
+    const intPart = padded.slice(0, -unit).replace(/^0+(?=\d)/, '');
+    const fracPart = padded.slice(-unit);
+    return `${intPart}.${fracPart}`;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? n.toFixed(unit) : undefined;
+}
+
+function optLocalDateTime(v: unknown): string | undefined {
+  if (v instanceof Date) return v.toISOString().slice(0, 16);
+  const s = asString(v).trim();
+  if (s === '') return undefined;
+  return s.length >= 16 ? s.slice(0, 16) : s;
+}
+
+/**
+ * 后端 booking 行 → 客户端 Booking 投影（白名单裁剪，绝不暴露密文列）。
+ * 兼容 includeSecrets=false 或脱敏/未返回敏感字段的场景。
+ */
+export function toBooking(raw: Record<string, unknown>): Booking {
+  const rawType = asString(raw['type']) as BookingType;
+  const type: BookingType = BOOKING_TYPES.includes(rawType) ? rawType : 'OTHER';
+  const rawStatus = asString(raw['status']) as BookingStatus;
+  const status: BookingStatus = BOOKING_STATUSES.includes(rawStatus) ? rawStatus : 'PENDING';
+  const currency = asString(raw['currency']).toUpperCase() || 'CNY';
+
+  const createdBy = optString(raw['createdBy']);
+  const provider = optString(raw['provider']);
+  const orderNo = optString(raw['orderNo']);
+  const orderLink = optString(raw['orderLink']);
+  const contact = optString(raw['contact']);
+  const startAt = optLocalDateTime(raw['startAt']);
+  const endAt = optLocalDateTime(raw['endAt']);
+  const amount = minorToBookingAmount(raw['amount'], currency);
+  const note = optString(raw['note']);
+  const createdAt = optString(raw['createdAt']);
+  const updatedAt = optString(raw['updatedAt']);
+
+  return {
+    id: asString(raw['id']),
+    tripId: asString(raw['tripId']),
+    familyId: asString(raw['familyId']),
+    ...(createdBy !== undefined ? { createdBy } : {}),
+    type,
+    title: asString(raw['title']),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(orderNo !== undefined ? { orderNo } : {}),
+    ...(orderLink !== undefined ? { orderLink } : {}),
+    ...(contact !== undefined ? { contact } : {}),
+    ...(startAt !== undefined ? { startAt } : {}),
+    ...(endAt !== undefined ? { endAt } : {}),
+    ...(amount !== undefined ? { amount } : {}),
+    currency,
+    status,
+    ...(note !== undefined ? { note } : {}),
+    version: asNumber(raw['version']),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
   };
 }
 
@@ -1816,6 +1917,46 @@ export function createHttpClient(): ApiClient {
     listReminderSubscriptions: async () => {
       const rows = await requestList<Record<string, unknown>>('GET', '/subscriptions');
       return rows.map(toNotifySubscription);
+    },
+
+    // ---- booking ----
+    listBookings: async (tripId, options) => {
+      const includeSecrets = options?.includeSecrets ?? true;
+      const qs = `tripId=${encodeURIComponent(tripId)}&includeSecrets=${includeSecrets}`;
+      const rows = await requestList<Record<string, unknown>>('GET', `/bookings?${qs}`);
+      return rows.map(toBooking);
+    },
+    createBooking: async (input: BookingCreateInput) => {
+      const r = await request<{ booking: Record<string, unknown> }>('POST', '/bookings', input);
+      return toBooking(r.booking);
+    },
+    updateBooking: async (id: string, input: BookingUpdateInput) => {
+      const r = await request<{ booking: Record<string, unknown> }>(
+        'PATCH',
+        `/bookings/${id}`,
+        input,
+      );
+      return toBooking(r.booking);
+    },
+    deleteBooking: async (id: string) => {
+      await requestVoid('DELETE', `/bookings/${id}`);
+    },
+    findBookingByOrderNo: async (
+      input: FindBookingByOrderNoInput,
+    ): Promise<FindBookingByOrderNoResult> => {
+      const r = await request<{ found?: unknown; booking?: Record<string, unknown> | null }>(
+        'POST',
+        '/bookings/find-by-order-no',
+        input,
+      );
+      const booking =
+        r.booking !== null && r.booking !== undefined && typeof r.booking === 'object'
+          ? toBooking(r.booking)
+          : null;
+      return {
+        found: asBoolean(r.found) && booking !== null,
+        booking,
+      };
     },
   };
 }

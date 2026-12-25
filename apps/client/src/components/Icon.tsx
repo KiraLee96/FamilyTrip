@@ -41,7 +41,9 @@ export type IconName =
   | 'car'
   | 'bus'
   | 'train'
-  | 'flight';
+  | 'flight'
+  | 'hotel'
+  | 'ticket';
 
 const GLYPH: Record<IconName, string> = {
   home: '🏠',
@@ -75,6 +77,8 @@ const GLYPH: Record<IconName, string> = {
   bus: '🚌',
   train: '🚆',
   flight: '✈️',
+  hotel: '🏨',
+  ticket: '🎫',
 };
 
 /** 交通方式 → 图标名（行程卡片 / 地图连线图例共用） */

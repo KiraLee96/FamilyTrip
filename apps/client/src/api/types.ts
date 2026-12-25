@@ -918,3 +918,94 @@ export interface RegisterSubscriptionInput {
   expireAt?: string;
   remainCount?: number;
 }
+
+// ─── 预订 / 订单（对齐 booking 域 booking.schema.ts / booking.service.ts） ───
+
+/** 预订类型 */
+export type BookingType = 'FLIGHT' | 'TRAIN' | 'HOTEL' | 'CAR' | 'TICKET' | 'OTHER';
+
+/** 预订状态 */
+export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'REFUNDED';
+
+/**
+ * 预订 / 订单条目。
+ * 敏感字段（orderNo / orderLink / contact）在后端密文落库，
+ * 读接口按 includeSecrets=true 解密回填；脱敏或未返回密文字段时可能为空。
+ */
+export interface Booking {
+  id: string;
+  tripId: string;
+  familyId: string;
+  createdBy?: string;
+  type: BookingType;
+  title: string;
+  provider?: string;
+  /** 订单号（解密明文；脱敏或未返回时为空） */
+  orderNo?: string;
+  /** 订单链接（解密明文；脱敏或未返回时为空） */
+  orderLink?: string;
+  /** 联系方式（解密明文；脱敏或未返回时为空） */
+  contact?: string;
+  /** 开始时间（本地时间 YYYY-MM-DDTHH:mm） */
+  startAt?: string;
+  /** 结束时间（本地时间 YYYY-MM-DDTHH:mm） */
+  endAt?: string;
+  /** 金额主单位字符串（如 "580.00"；后端按最小货币单位存储） */
+  amount?: string;
+  currency: string;
+  status: BookingStatus;
+  note?: string;
+  /** CAS 乐观锁版本号；更新时必传 */
+  version: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** 新增预订入参（POST /bookings） */
+export interface BookingCreateInput {
+  tripId: string;
+  familyId: string;
+  type: BookingType;
+  title: string;
+  provider?: string;
+  orderNo?: string;
+  orderLink?: string;
+  contact?: string;
+  /** 本地时间 YYYY-MM-DDTHH:mm */
+  startAt?: string;
+  /** 本地时间 YYYY-MM-DDTHH:mm */
+  endAt?: string;
+  /** 非负整数字符串（与后端 createBookingSchema 一致） */
+  amount?: string;
+  currency?: string;
+  note?: string;
+}
+
+/** 更新预订入参（PATCH /bookings/:id，CAS version 必传） */
+export interface BookingUpdateInput {
+  version: number;
+  title?: string;
+  provider?: string | null;
+  orderNo?: string | null;
+  orderLink?: string | null;
+  contact?: string | null;
+  startAt?: string | null;
+  endAt?: string | null;
+  amount?: string;
+  currency?: string;
+  status?: BookingStatus;
+  note?: string | null;
+}
+
+/** 按订单号精确查找入参（POST /bookings/find-by-order-no，后端走盲索引） */
+export interface FindBookingByOrderNoInput {
+  familyId: string;
+  tripId: string;
+  orderNo: string;
+}
+
+/** 按订单号查找结果 */
+export interface FindBookingByOrderNoResult {
+  found: boolean;
+  booking: Booking | null;
+}

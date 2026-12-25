@@ -5230,3 +5230,199 @@ p {
   gap: 6px;
   margin-bottom: 10px;
 }
+
+
+/* ---------- 行程预订 / 订单管理（BookingPanel） ---------- */
+
+.booking-search {
+  padding: 12px 14px;
+}
+
+.booking-search__label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 8px;
+}
+
+.booking-search__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.booking-search__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.booking-search__btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.booking-search__clear {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.booking-search__hint {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.booking-hit {
+  margin-bottom: 10px;
+}
+
+.booking-hit__head {
+  padding: 0 4px 6px;
+}
+
+.booking-hit__title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--primary);
+}
+
+.booking-card {
+  padding: 14px;
+}
+
+.booking-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.booking-card__badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking-card__type {
+  font-weight: 600;
+}
+
+.booking-card__ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking-status {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.booking-status--PENDING {
+  background: #fef6e7;
+  color: #8a5600;
+}
+
+.booking-status--CONFIRMED {
+  background: #e2f2e9;
+  color: #16794f;
+}
+
+.booking-status--CANCELLED {
+  background: #fbe6e2;
+  color: #b04a3f;
+}
+
+.booking-status--REFUNDED {
+  background: var(--card-sunk);
+  color: var(--text-2);
+}
+
+.booking-card__title {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--text);
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+.booking-card__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.booking-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.booking-row--note {
+  align-items: flex-start;
+}
+
+.booking-row__label {
+  flex: 0 0 46px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.booking-row__val {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.booking-row__val--amt {
+  font-weight: 700;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.booking-row__val--mono {
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.booking-row__val--link {
+  font-size: 12px;
+  color: var(--primary);
+}
+
+.booking-copy-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--card-sunk);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.booking-copy-btn:active {
+  background: var(--line);
+}

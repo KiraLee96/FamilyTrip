@@ -17,6 +17,7 @@ import { foreignToCny, isPositiveRate } from '../utils/fx';
 import type {
   ApplyTemplateResult,
   BatchExpenseResult,
+  Booking,
   ChecklistItem,
   ChecklistTemplate,
   ChecklistTemplateItem,
@@ -26,6 +27,7 @@ import type {
   Family,
   FamilyDetail,
   FamilyMember,
+  FindBookingByOrderNoResult,
   FxRate,
   ItineraryBlock,
   ItineraryItem,
@@ -849,6 +851,71 @@ async function respond<T>(data: T): Promise<T> {
 }
 
 /** 各域自增 id 计数器（初值 = 种子最大 id，保证新 id 不与种子碰撞） */
+const BOOKINGS: Booking[] = [
+  {
+    id: '1001',
+    tripId: '102',
+    familyId: '10',
+    createdBy: '1',
+    type: 'TRAIN',
+    title: '去程高铁 G87 次（北京西 → 西安北）',
+    provider: '铁路 12306',
+    orderNo: 'E88201947',
+    contact: '12306 客服',
+    startAt: '2027-02-14T08:30',
+    endAt: '2027-02-14T13:15',
+    amount: '2160.00',
+    currency: 'CNY',
+    status: 'CONFIRMED',
+    note: '4 张二等座（含儿童票 1 张），带好身份证提前 40 分钟到站',
+    version: 0,
+    createdAt: '2026-12-10T09:00:00.000Z',
+    updatedAt: '2026-12-10T09:00:00.000Z',
+  },
+  {
+    id: '1002',
+    tripId: '102',
+    familyId: '10',
+    createdBy: '1',
+    type: 'HOTEL',
+    title: '古城南门亲子家庭房（3 晚）',
+    provider: '携程旅行',
+    orderNo: 'CT202702149012',
+    orderLink: 'https://m.ctrip.com/order/CT202702149012',
+    contact: '民宿管家 13900139000',
+    startAt: '2027-02-14T14:00',
+    endAt: '2027-02-17T12:00',
+    amount: '1680.00',
+    currency: 'CNY',
+    status: 'CONFIRMED',
+    note: '含双早，2 月 12 日前可免费取消，带婴儿床',
+    version: 0,
+    createdAt: '2026-12-11T10:30:00.000Z',
+    updatedAt: '2026-12-11T10:30:00.000Z',
+  },
+  {
+    id: '1003',
+    tripId: '103',
+    familyId: '10',
+    createdBy: '1',
+    type: 'FLIGHT',
+    title: '昆明飞返程东航 MU5712',
+    provider: '东方航空',
+    orderNo: 'MU7812093412',
+    contact: '95530',
+    startAt: '2026-07-20T15:20',
+    endAt: '2026-07-20T18:45',
+    amount: '3420.00',
+    currency: 'CNY',
+    status: 'CONFIRMED',
+    version: 1,
+    createdAt: '2026-07-01T08:00:00.000Z',
+    updatedAt: '2026-07-01T08:00:00.000Z',
+  },
+];
+
+/** 各域自增 id 计数器（初值 = 种子最大 id，保证新 id 不与种子碰撞） */
+
 const seq = {
   family: 10,
   member: 7004,
@@ -865,6 +932,7 @@ const seq = {
   memory: 901,
   reminder: 1001,
   subscription: 1100,
+  booking: 1003,
 };
 
 function nextId(key: keyof typeof seq): string {
@@ -982,6 +1050,7 @@ const state = {
   memorySnapshots: { ...MEMORY_SNAPSHOTS },
   reminders: [...REMINDERS],
   subscriptions: [...SUBSCRIPTIONS],
+  bookings: [...BOOKINGS],
 };
 
 /**
@@ -2499,6 +2568,125 @@ export function createMockClient(): ApiClient {
     },
     async listReminderSubscriptions() {
       return respond(state.subscriptions.filter((s) => s.userId === ME.id));
+    },
+
+    // ---- booking ----
+    async listBookings(tripId, options) {
+      const includeSecrets = options?.includeSecrets ?? true;
+      const rows = state.bookings
+        .filter((b) => b.tripId === tripId)
+        .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+        .map((b) => {
+          if (includeSecrets) return { ...b };
+          const copy = { ...b };
+          delete copy.orderNo;
+          delete copy.orderLink;
+          delete copy.contact;
+          return copy;
+        });
+      return respond(rows);
+    },
+    async createBooking(input) {
+      const currency = (input.currency ?? 'CNY').toUpperCase();
+      const decimals =
+        currency === 'JPY' || currency === 'KRW'
+          ? 0
+          : currency === 'BHD' || currency === 'KWD'
+            ? 3
+            : 2;
+      const amount =
+        input.amount !== undefined && input.amount !== ''
+          ? Number(input.amount).toFixed(decimals)
+          : undefined;
+      const now = new Date().toISOString();
+      const booking: Booking = {
+        id: nextId('booking'),
+        tripId: input.tripId,
+        familyId: input.familyId,
+        createdBy: ME.id,
+        type: input.type,
+        title: input.title,
+        ...(input.provider !== undefined && input.provider !== ''
+          ? { provider: input.provider }
+          : {}),
+        ...(input.orderNo !== undefined && input.orderNo !== '' ? { orderNo: input.orderNo } : {}),
+        ...(input.orderLink !== undefined && input.orderLink !== ''
+          ? { orderLink: input.orderLink }
+          : {}),
+        ...(input.contact !== undefined && input.contact !== '' ? { contact: input.contact } : {}),
+        ...(input.startAt !== undefined && input.startAt !== '' ? { startAt: input.startAt } : {}),
+        ...(input.endAt !== undefined && input.endAt !== '' ? { endAt: input.endAt } : {}),
+        ...(amount !== undefined ? { amount } : {}),
+        currency,
+        status: 'PENDING',
+        ...(input.note !== undefined && input.note !== '' ? { note: input.note } : {}),
+        version: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.bookings.unshift(booking);
+      return respond({ ...booking });
+    },
+    async updateBooking(id, input) {
+      const b = state.bookings.find((x) => x.id === id);
+      if (!b) throw new ApiError(404, '预订不存在');
+      if (b.version !== input.version) {
+        throw new ApiError(409, '该预订已被他人修改，请刷新后重试');
+      }
+      if (input.title !== undefined) b.title = input.title;
+      if (input.provider !== undefined) {
+        if (input.provider === null || input.provider === '') delete b.provider;
+        else b.provider = input.provider;
+      }
+      if (input.orderNo !== undefined) {
+        if (input.orderNo === null || input.orderNo === '') delete b.orderNo;
+        else b.orderNo = input.orderNo;
+      }
+      if (input.orderLink !== undefined) {
+        if (input.orderLink === null || input.orderLink === '') delete b.orderLink;
+        else b.orderLink = input.orderLink;
+      }
+      if (input.contact !== undefined) {
+        if (input.contact === null || input.contact === '') delete b.contact;
+        else b.contact = input.contact;
+      }
+      if (input.startAt !== undefined) {
+        if (input.startAt === null || input.startAt === '') delete b.startAt;
+        else b.startAt = input.startAt;
+      }
+      if (input.endAt !== undefined) {
+        if (input.endAt === null || input.endAt === '') delete b.endAt;
+        else b.endAt = input.endAt;
+      }
+      if (input.currency !== undefined) b.currency = input.currency.toUpperCase();
+      if (input.amount !== undefined && input.amount !== '') {
+        const cur = b.currency;
+        const decimals =
+          cur === 'JPY' || cur === 'KRW' ? 0 : cur === 'BHD' || cur === 'KWD' ? 3 : 2;
+        b.amount = Number(input.amount).toFixed(decimals);
+      }
+      if (input.status !== undefined) b.status = input.status;
+      if (input.note !== undefined) {
+        if (input.note === null || input.note === '') delete b.note;
+        else b.note = input.note;
+      }
+      b.version += 1;
+      b.updatedAt = new Date().toISOString();
+      return respond({ ...b });
+    },
+    async deleteBooking(id) {
+      const i = state.bookings.findIndex((x) => x.id === id);
+      if (i < 0) throw new ApiError(404, '预订不存在');
+      state.bookings.splice(i, 1);
+      await delay();
+    },
+    async findBookingByOrderNo(input): Promise<FindBookingByOrderNoResult> {
+      const hit = state.bookings.find(
+        (b) =>
+          b.familyId === input.familyId && b.tripId === input.tripId && b.orderNo === input.orderNo,
+      );
+      if (!hit) return respond({ found: false, booking: null });
+      return respond({ found: true, booking: { ...hit } });
     },
   };
 }

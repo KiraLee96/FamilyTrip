@@ -18,6 +18,9 @@
 import type {
   ApplyTemplateResult,
   BatchExpenseResult,
+  Booking,
+  BookingCreateInput,
+  BookingUpdateInput,
   ChecklistItem,
   ChecklistTemplate,
   ChecklistTemplateItem,
@@ -29,6 +32,8 @@ import type {
   Family,
   FamilyDetail,
   FamilyMember,
+  FindBookingByOrderNoInput,
+  FindBookingByOrderNoResult,
   FxRate,
   ItineraryBlock,
   ItineraryCreateInput,
@@ -596,6 +601,18 @@ export interface ApiClient {
   registerReminderSubscription(input: RegisterSubscriptionInput): Promise<NotifySubscription>;
   /** GET /subscriptions —— 查询我的订阅消息授权状态 */
   listReminderSubscriptions(): Promise<NotifySubscription[]>;
+
+  // ---- booking（行程预订 / 订单） ----
+  /** GET /bookings（默认 includeSecrets=true，以便同行家人查看订单号/链接/联系方式） */
+  listBookings(tripId: string, options?: { includeSecrets?: boolean }): Promise<Booking[]>;
+  /** POST /bookings */
+  createBooking(input: BookingCreateInput): Promise<Booking>;
+  /** PATCH /bookings/:id（CAS：version 必传） */
+  updateBooking(id: string, input: BookingUpdateInput): Promise<Booking>;
+  /** DELETE /bookings/:id */
+  deleteBooking(id: string): Promise<void>;
+  /** POST /bookings/find-by-order-no（后端走 familyId + tripId + orderNo 盲索引） */
+  findBookingByOrderNo(input: FindBookingByOrderNoInput): Promise<FindBookingByOrderNoResult>;
 }
 
 /** 从信封中取 data；code 非 0 抛 ApiError */

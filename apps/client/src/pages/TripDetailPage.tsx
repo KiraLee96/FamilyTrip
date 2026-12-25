@@ -30,6 +30,7 @@ import type {
 } from '../api/types';
 import { DateRangeSheet } from '../components/Calendar';
 import { BillImportSheet } from '../components/BillImportSheet';
+import { BookingPanel } from '../components/BookingPanel';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon, TRANSPORT_ICON } from '../components/Icon';
 import { ItineraryContent } from '../components/ItineraryContent';
@@ -86,7 +87,7 @@ import {
   type ItineraryDraft,
 } from '../utils/itineraryBatch';
 
-type Tab = 'itinerary' | 'checklist' | 'expense' | 'photo' | 'memory';
+type Tab = 'itinerary' | 'checklist' | 'booking' | 'expense' | 'photo' | 'memory';
 
 /** Taro 编译期内联；用于地图控件的多端分支（小程序原生 Map / H5 降级为路线列表） */
 const IS_WEAPP = process.env.TARO_ENV === 'weapp';
@@ -180,7 +181,11 @@ function TripDetailContent() {
   const readonly = params.readonly === '1' || params.readonly === 'true';
   const [tab, setTab] = useState<Tab>(() => {
     const t = params.tab;
-    return t === 'checklist' || t === 'expense' || t === 'photo' || t === 'memory'
+    return t === 'checklist' ||
+      t === 'booking' ||
+      t === 'expense' ||
+      t === 'photo' ||
+      t === 'memory'
       ? t
       : 'itinerary';
   });
@@ -548,6 +553,7 @@ function TripDetailContent() {
           [
             ['itinerary', '行程'],
             ['checklist', '清单'],
+            ['booking', '预订'],
             ['expense', '花销'],
             ['photo', '照片'],
             ['memory', '回忆'],
@@ -590,6 +596,14 @@ function TripDetailContent() {
             familyId={t.familyId}
             startDate={t.startDate ?? undefined}
             endDate={t.endDate ?? undefined}
+            readonly={contentRo}
+          />
+        )}
+        {tab === 'booking' && (
+          <BookingPanel
+            tripId={tripId}
+            familyId={t.familyId}
+            defaultDate={t.startDate ?? undefined}
             readonly={contentRo}
           />
         )}
