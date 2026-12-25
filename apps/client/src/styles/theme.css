@@ -133,8 +133,9 @@ body {
 
 body,
 page {
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue',
-    Arial, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial,
+    sans-serif;
   background: #e8e1cd;
   color: var(--text);
   font-size: 15px;
@@ -157,8 +158,9 @@ scroll-view {
 }
 
 page {
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue',
-    Arial, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial,
+    sans-serif;
   background: #e8e1cd;
   color: var(--text);
   font-size: 15px;
@@ -758,7 +760,9 @@ p {
 
 /* 选中态：橙环 */
 .cal-cell__dot--sel {
-  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent);
+  box-shadow:
+    0 0 0 2px var(--card),
+    0 0 0 4px var(--accent);
 }
 
 .cal-cell__label {
@@ -980,8 +984,98 @@ p {
 
 .wish__tags {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
   margin-top: 6px;
+}
+
+.wish__ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.wish__op {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--text-2);
+}
+
+.wish__op--primary {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.wish__op--done {
+  border-color: #b7e1cd;
+  color: #16794f;
+  background: #e5f7ef;
+}
+
+.wish__op--muted {
+  border-color: var(--line);
+  background: var(--card-sunk);
+  color: var(--text-3);
+}
+
+.wish__op--busy {
+  opacity: 0.5;
+}
+
+.wish-tag-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wish-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  border: 1px solid var(--line-strong);
+  background: var(--card-sunk);
+  color: var(--text-2);
+}
+
+.wish-tag-chip--on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+  font-weight: 600;
+}
+
+.wish-tag-custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.wish-tag-custom__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wish-archive-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 16px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--text-3);
 }
 
 .tag {
@@ -1003,7 +1097,9 @@ p {
   border-radius: var(--radius-sm);
   background: var(--card-sunk);
   color: var(--text-2);
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 
 .vote--on {
@@ -1086,6 +1182,11 @@ p {
 .note-slip__st--archived {
   background: var(--card-sunk);
   color: var(--text-3);
+}
+
+.note-slip__st--done {
+  background: #e5f7ef;
+  color: #16794f;
 }
 
 /* ---------- 预算概览 ---------- */
@@ -1793,7 +1894,10 @@ p {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-2);
-  transition: background 0.18s, color 0.18s, box-shadow 0.18s;
+  transition:
+    background 0.18s,
+    color 0.18s,
+    box-shadow 0.18s;
 }
 
 .tabs__btn--on {
@@ -2343,10 +2447,14 @@ p {
 /* .stack-8 > * + * 已移除：全工程零使用（H5 原型遗留类），且 * 通配为 WXSS 非法语法 */
 
 /* #ifdef h5 */
-.probe-h5mark { color: rgb(1, 1, 1); }
+.probe-h5mark {
+  color: rgb(1, 1, 1);
+}
 /* #endif */
 /* #ifndef h5 */
-.probe-weappmark { color: rgb(2, 2, 2); }
+.probe-weappmark {
+  color: rgb(2, 2, 2);
+}
 /* #endif */
 
 /* ============================================================================

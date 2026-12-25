@@ -52,12 +52,13 @@ import {
 /** 年度备忘的本地存储 key（原型期不依赖后端；真后端可迁移为家庭备注字段） */
 const MEMO_KEY = 'family-trip-annual-memo';
 
-/** 心愿筛选项（契约无「已实现」心愿态，仅保留有数据支撑的三项） */
+/** 心愿筛选项 */
 const WISH_FILTERS = [
   { key: 'all', label: '全部' },
   { key: 'mine', label: '我的' },
   { key: 'open', label: '待规划' },
   { key: 'adopted', label: '已规划' },
+  { key: 'done', label: '已实现' },
 ] as const;
 
 type WishFilter = (typeof WISH_FILTERS)[number]['key'];
@@ -397,6 +398,7 @@ function WishPoolInline({ filter, wishes }: { filter: WishFilter; wishes: Wish[]
       if (filter === 'mine') return w.votedByMe;
       if (filter === 'open') return w.status === 'OPEN';
       if (filter === 'adopted') return w.status === 'ADOPTED';
+      if (filter === 'done') return w.status === 'DONE';
       return true;
     })
     .sort((a, b) => b.votes - a.votes)

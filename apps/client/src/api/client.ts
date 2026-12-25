@@ -243,6 +243,8 @@ export interface ApiClient {
     tripId?: string;
     /** 优先级，0-100，越大越靠前 */
     priority?: number;
+    /** 标签（http 层无独立 tags 列时自动随 description 持久化） */
+    tags?: string[];
   }): Promise<Wish>;
   /**
    * POST /wishes/:id/vote

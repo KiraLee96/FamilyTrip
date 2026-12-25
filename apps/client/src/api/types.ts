@@ -218,7 +218,7 @@ export interface Wish {
   votes: number;
   /** 当前用户是否已投票 */
   votedByMe: boolean;
-  status: 'OPEN' | 'ADOPTED' | 'ARCHIVED';
+  status: 'OPEN' | 'ADOPTED' | 'DONE' | 'ARCHIVED';
   tags?: string[];
 }
 
@@ -241,10 +241,11 @@ export interface WishToTripResult {
 /** 更新心愿入参（PATCH /wishes/:id） */
 export interface WishUpdateInput {
   title?: string;
-  note?: string;
-  status?: 'OPEN' | 'ADOPTED' | 'ARCHIVED';
+  note?: string | null;
+  status?: 'OPEN' | 'ADOPTED' | 'DONE' | 'ARCHIVED';
   tripId?: string | null;
   priority?: number;
+  tags?: string[];
 }
 
 /**

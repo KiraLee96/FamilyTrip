@@ -11,6 +11,7 @@
  */
 
 import { ApiError, unwrap, type ApiClient } from './client';
+import { decodeWishDescription, normalizeWishTags } from '../utils/wishTags';
 import type {
   ApplyTemplateResult,
   BatchExpenseResult,
@@ -1215,18 +1216,19 @@ export function createMockClient(): ApiClient {
      * 新心愿默认 status=OPEN / votes=0 / 未投票；若指定 tripId 则直接关联并置为 ADOPTED。
      */
     async createWish(input) {
+      const decoded = decodeWishDescription(input.description);
+      const tags = input.tags !== undefined ? normalizeWishTags(input.tags) : (decoded.tags ?? []);
       const w: Wish = {
         id: nextId('wish'),
         familyId: input.familyId,
         ...(input.tripId !== undefined ? { tripId: input.tripId } : {}),
         tripIds: input.tripId !== undefined ? [input.tripId] : [],
         title: input.title,
-        ...(input.description !== undefined && input.description !== ''
-          ? { note: input.description }
-          : {}),
+        ...(decoded.note !== undefined ? { note: decoded.note } : {}),
         votes: 0,
         votedByMe: false,
         status: input.tripId !== undefined ? 'ADOPTED' : 'OPEN',
+        ...(tags.length > 0 ? { tags } : {}),
       };
       // 新提的排最前：用户可以立刻看到自己刚写的那条（列表按创建倒序更符合预期）
       state.wishes.unshift(w);
@@ -1280,7 +1282,7 @@ export function createMockClient(): ApiClient {
       });
       const promotedWishIds: string[] = [];
       for (const w of picked) {
-        if (w.status !== 'ARCHIVED') w.status = 'ADOPTED';
+        if (w.status !== 'ARCHIVED' && w.status !== 'DONE') w.status = 'ADOPTED';
         if (!w.tripIds.includes(tripId)) w.tripIds = [...w.tripIds, tripId];
         w.tripId = tripId;
         promotedWishIds.push(w.id);
@@ -1291,7 +1293,16 @@ export function createMockClient(): ApiClient {
       const w = state.wishes.find((x) => x.id === id);
       if (!w) throw new ApiError(404, '心愿不存在');
       if (patch.title !== undefined) w.title = patch.title;
-      if (patch.note !== undefined) w.note = patch.note;
+      if (patch.note !== undefined) {
+        const cleanNote = patch.note === null ? '' : patch.note.trim();
+        if (cleanNote === '') delete w.note;
+        else w.note = cleanNote;
+      }
+      if (patch.tags !== undefined) {
+        const cleanTags = normalizeWishTags(patch.tags);
+        if (cleanTags.length > 0) w.tags = cleanTags;
+        else delete w.tags;
+      }
       if (patch.status !== undefined) w.status = patch.status;
       if (patch.tripId !== undefined) {
         if (patch.tripId === null) {

@@ -42,7 +42,8 @@ export const MONTH_LABELS: string[] = Array.from({ length: 12 }, (_, i) => `${i 
 export const WISH_STATUS_TEXT: Record<Wish['status'], string> = {
   OPEN: '待规划',
   ADOPTED: '已安排',
-  ARCHIVED: '已归档',
+  DONE: '已实现',
+  ARCHIVED: '暂不去',
 };
 
 /** 星期几 */

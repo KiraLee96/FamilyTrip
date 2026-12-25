@@ -18,6 +18,7 @@
 import Taro from '@tarojs/taro';
 import { ApiError, unwrap, type ApiClient } from './client';
 import { backendOutdatedHint } from '../utils/constants';
+import { decodeWishDescription, encodeWishDescription, normalizeWishTags } from '../utils/wishTags';
 import type {
   ApplyTemplateResult,
   AuthSession,
@@ -351,11 +352,11 @@ function toTrip(raw: Record<string, unknown>): Trip {
 }
 
 function toWish(raw: Record<string, unknown>): Wish {
-  // 服务端状态机 WANT/PLANNED/DONE/DROPPED → 客户端 OPEN/ADOPTED/ARCHIVED
+  // 服务端状态机 WANT/PLANNED/DONE/DROPPED → 客户端 OPEN/ADOPTED/DONE/ARCHIVED
   const statusMap: Record<string, Wish['status']> = {
     WANT: 'OPEN',
     PLANNED: 'ADOPTED',
-    DONE: 'ADOPTED',
+    DONE: 'DONE',
     DROPPED: 'ARCHIVED',
   };
   const legacyTripId = optString(raw['tripId']);
@@ -368,16 +369,22 @@ function toWish(raw: Record<string, unknown>): Wish {
       : [];
   const tripIds = Array.from(new Set(rawTripIds));
   const lastTripId = tripIds.length > 0 ? tripIds[tripIds.length - 1] : legacyTripId;
+  const decoded = decodeWishDescription(optString(raw['description']));
+  const explicitTags = Array.isArray(raw['tags'])
+    ? normalizeWishTags((raw['tags'] as unknown[]).map((t) => asString(t)))
+    : undefined;
+  const tags = explicitTags !== undefined && explicitTags.length > 0 ? explicitTags : decoded.tags;
   return {
     id: asString(raw['id']),
     ...(lastTripId !== undefined ? { tripId: lastTripId } : {}),
     tripIds,
     familyId: asString(raw['familyId']),
     title: asString(raw['title']),
-    ...(optString(raw['description']) !== undefined ? { note: optString(raw['description']) } : {}),
+    ...(decoded.note !== undefined ? { note: decoded.note } : {}),
     votes: asNumber(raw['voteCount']),
     votedByMe: asBoolean(raw['votedByMe'] ?? raw['myVoted']),
     status: statusMap[asString(raw['status'])] ?? 'OPEN',
+    ...(tags !== undefined && tags.length > 0 ? { tags } : {}),
   };
 }
 
@@ -1050,7 +1057,18 @@ export function createHttpClient(): ApiClient {
     },
     createWish: async (input) => {
       // 服务端 createWishSchema：familyId / tripId / title / description / priority
-      const r = await request<{ wish: Record<string, unknown> }>('POST', '/wishes', input);
+      const hasTags = input.tags !== undefined && normalizeWishTags(input.tags).length > 0;
+      const description = hasTags
+        ? encodeWishDescription(input.description, input.tags)
+        : input.description;
+      const body: Record<string, unknown> = {
+        familyId: input.familyId,
+        title: input.title,
+        ...(input.tripId !== undefined ? { tripId: input.tripId } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+      };
+      const r = await request<{ wish: Record<string, unknown> }>('POST', '/wishes', body);
       return toWish(r.wish);
     },
     voteWish: async (id) => {
@@ -1080,13 +1098,19 @@ export function createHttpClient(): ApiClient {
     updateWish: async (id: string, patch: WishUpdateInput): Promise<Wish> => {
       const body: Record<string, unknown> = {};
       if (patch.title !== undefined) body.title = patch.title;
-      if (patch.note !== undefined) body.description = patch.note;
+      if (patch.tags !== undefined) {
+        const encoded = encodeWishDescription(patch.note ?? undefined, patch.tags);
+        body.description = encoded ?? null;
+      } else if (patch.note !== undefined) {
+        body.description = patch.note === '' ? null : patch.note;
+      }
       if (patch.priority !== undefined) body.priority = patch.priority;
       if (patch.tripId !== undefined) body.tripId = patch.tripId;
       if (patch.status !== undefined) {
         const statusMap: Record<Wish['status'], string> = {
           OPEN: 'WANT',
           ADOPTED: 'PLANNED',
+          DONE: 'DONE',
           ARCHIVED: 'DROPPED',
         };
         body.status = statusMap[patch.status];
