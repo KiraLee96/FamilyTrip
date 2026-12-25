@@ -182,17 +182,36 @@ export class BookingService {
     rows = [...rows].sort((a, b) => timeOf(b['createdAt']) - timeOf(a['createdAt']));
     const slice = rows.slice(page.skip, page.skip + page.take);
 
-    const crypto = this.o.cryptoFor(userId);
+    const items: Array<Record<string, unknown>> = [];
+    const cryptoCache = new Map<bigint, FieldCryptoService>();
+    const cryptoForOwner = (ownerId: bigint): FieldCryptoService => {
+      let c = cryptoCache.get(ownerId);
+      if (!c) {
+        c = this.o.cryptoFor(ownerId);
+        cryptoCache.set(ownerId, c);
+      }
+      return c;
+    };
+
     if (q.includeSecrets) {
-      // 一次性预取本页密文涉及的所有 key_ver（减少 KMS 往返）
-      await crypto.prefetchForCiphertexts(
-        slice.flatMap((r) => [r['orderNoEnc'], r['orderLinkEnc'], r['contactEnc']]),
-      );
+      // 按创建者（DEK 归属人）分组一次性预取本页密文涉及的所有 key_ver（减少 KMS 往返）
+      const ciphertextsByOwner = new Map<bigint, unknown[]>();
+      for (const r of slice) {
+        const ownerId = (r['createdBy'] as bigint | null | undefined) ?? userId;
+        const bucket = ciphertextsByOwner.get(ownerId) ?? [];
+        bucket.push(r['orderNoEnc'], r['orderLinkEnc'], r['contactEnc']);
+        ciphertextsByOwner.set(ownerId, bucket);
+      }
+      for (const [ownerId, raws] of ciphertextsByOwner) {
+        await cryptoForOwner(ownerId).prefetchForCiphertexts(raws);
+      }
     }
 
-    const items: Array<Record<string, unknown>> = [];
     for (const r of slice) {
-      items.push(await this.decryptRow(crypto, r, r['id'] as bigint, q.includeSecrets));
+      const ownerId = (r['createdBy'] as bigint | null | undefined) ?? userId;
+      items.push(
+        await this.decryptRow(cryptoForOwner(ownerId), r, r['id'] as bigint, q.includeSecrets),
+      );
     }
 
     return { items, meta: buildPageMeta(page, rows.length) as unknown as Record<string, unknown> };
@@ -204,7 +223,8 @@ export class BookingService {
     if (!r) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
     await this.assertBookingVisible(this.o.ctx, r, userId);
 
-    const crypto = this.o.cryptoFor(userId);
+    const ownerId = (r['createdBy'] as bigint | null | undefined) ?? userId;
+    const crypto = this.o.cryptoFor(ownerId);
     await crypto.prefetchForCiphertexts([r['orderNoEnc'], r['orderLinkEnc'], r['contactEnc']]);
     return this.decryptRow(crypto, r, bookingId, true);
   }
@@ -247,8 +267,14 @@ export class BookingService {
 
     const hit = hits[0]!;
     await this.assertBookingVisible(this.o.ctx, hit, userId);
-    await crypto.prefetchForCiphertexts([hit['orderNoEnc']]);
-    const booking = await this.decryptRow(crypto, hit, hit['id'] as bigint, true);
+    const ownerId = (hit['createdBy'] as bigint | null | undefined) ?? userId;
+    const ownerCrypto = this.o.cryptoFor(ownerId);
+    await ownerCrypto.prefetchForCiphertexts([
+      hit['orderNoEnc'],
+      hit['orderLinkEnc'],
+      hit['contactEnc'],
+    ]);
+    const booking = await this.decryptRow(ownerCrypto, hit, hit['id'] as bigint, true);
 
     // 盲索引是**粗筛**（同 family+trip 内仍可能碰撞），必须再比对解密后的明文
     if (booking['orderNo'] !== input.orderNo) return { found: false, booking: null };
@@ -274,8 +300,19 @@ export class BookingService {
       note?: string | null;
     },
   ): Promise<Record<string, unknown>> {
-    const crypto = this.o.cryptoFor(userId);
+    const existingRow = await this.o.ctx.read.findUnique('booking', {
+      id: bookingId,
+      deletedAt: null,
+    });
+    if (!existingRow) throw new AppError(ErrorCode.NOT_FOUND, '资源不存在');
+    const keyOwnerId = (existingRow['createdBy'] as bigint | null | undefined) ?? userId;
+    const crypto = this.o.cryptoFor(keyOwnerId);
     await crypto.prefetchDek(1);
+    await crypto.prefetchForCiphertexts([
+      existingRow['orderNoEnc'],
+      existingRow['orderLinkEnc'],
+      existingRow['contactEnc'],
+    ]);
 
     return this.o.ctx.tx(async (tx) => {
       const r = await tx.db.findUnique('booking', { id: bookingId, deletedAt: null });
