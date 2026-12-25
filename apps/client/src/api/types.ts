@@ -612,6 +612,60 @@ export interface Item {
   version: number;
 }
 
+/**
+ * 个人穿搭方案（PRIVATE 域，关联个人物品库衣物/配件）。
+ * 后端 `outfit` 表无独立「第几天」列，通过 `utils/outfitDay.ts` 编解码进 `note`，
+ * 界面只认解析后的 `dayIndex` / `dayDate` / `dayLabel` 与纯备注 `note`。
+ */
+export interface Outfit {
+  id: string;
+  familyId: string;
+  ownerId: string;
+  tripId: string | null;
+  name: string;
+  /** 纯备注（已剥离天数标签） */
+  note?: string;
+  /** 行程第几天（1 起，未指定则为 undefined） */
+  dayIndex?: number;
+  /** 对应日期 YYYY-MM-DD（可选） */
+  dayDate?: string;
+  /** 展示用天数标签（如「第 2 天」） */
+  dayLabel?: string;
+  /** 搭配物品 ID 列表 */
+  itemIds: string[];
+  /** 搭配物品明细（创建/更新/详情补全后返回） */
+  items?: Item[];
+  /** 搭配物品数量 */
+  itemCount: number;
+  /** CAS 乐观锁版本号；更新时必须原样回传 */
+  version: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** 新建穿搭入参（POST /outfits） */
+export interface OutfitCreateInput {
+  familyId: string;
+  tripId?: string;
+  ownerId?: string;
+  name: string;
+  note?: string;
+  dayIndex?: number;
+  dayDate?: string;
+  itemIds: string[];
+}
+
+/** 更新穿搭入参（PATCH /outfits/:id，E7 CAS） */
+export interface OutfitUpdateInput {
+  version: number;
+  name?: string;
+  note?: string | null;
+  dayIndex?: number | null;
+  dayDate?: string | null;
+  tripId?: string | null;
+  itemIds?: string[];
+}
+
 // ─── 媒体资产（对齐 media 域 mediaAsset 行） ───────────────────────
 
 /** 存储分级 */

@@ -34,6 +34,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon, TRANSPORT_ICON } from '../components/Icon';
 import { ItineraryContent } from '../components/ItineraryContent';
 import { MemoryCard } from '../components/MemoryCard';
+import { OutfitPanel } from '../components/OutfitPanel';
 import { TripPosterSheet } from '../components/TripPosterSheet';
 import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
@@ -581,7 +582,13 @@ function TripDetailContent() {
           />
         )}
         {tab === 'checklist' && (
-          <ChecklistTab tripId={tripId} familyId={t.familyId} readonly={contentRo} />
+          <ChecklistTab
+            tripId={tripId}
+            familyId={t.familyId}
+            startDate={t.startDate ?? undefined}
+            endDate={t.endDate ?? undefined}
+            readonly={contentRo}
+          />
         )}
         {tab === 'expense' && (
           <ExpenseTab
@@ -1876,10 +1883,14 @@ function ItineraryForm({
 function ChecklistTab({
   tripId,
   familyId,
+  startDate,
+  endDate,
   readonly = false,
 }: {
   tripId: string;
   familyId: string;
+  startDate?: string;
+  endDate?: string;
   /** 回忆墙只读入口：不可勾选/增删，仅查看 */
   readonly?: boolean;
 }) {
@@ -1899,8 +1910,10 @@ function ChecklistTab({
   const [local, setLocal] = useState<Record<string, ChecklistItem>>({});
   /** 本地上传的照片临时路径缓存（Mock 或即时预览兜底） */
   const [localPhotos, setLocalPhotos] = useState<Record<string, string>>({});
-  /** 当前分区：要带的东西 / 要做的事 */
-  const [activeKind, setActiveKind] = useState<'PACK' | 'TODO'>('PACK');
+  /** 当前分区：要带的东西 / 要做的事 / 按天穿搭 */
+  const [activeKind, setActiveKind] = useState<'PACK' | 'TODO' | 'OUTFIT'>('PACK');
+  /** 穿搭数量（进入过按天穿搭分段后回填） */
+  const [outfitCount, setOutfitCount] = useState<number | null>(null);
   /** 只看未完成 */
   const [onlyUndone, setOnlyUndone] = useState(false);
   /** 各清单区块的折叠覆盖（true = 折叠，false = 展开；未记录则按“已装齐默认折叠”） */
@@ -2012,7 +2025,7 @@ function ChecklistTab({
 
   const add = async () => {
     const name = draft.trim();
-    if (!name) return;
+    if (!name || activeKind === 'OUTFIT') return;
     setBusy(true);
     try {
       // 打包物品未手动选分组时，按名称自动猜一个常用分类（猜不到留空）
@@ -2059,7 +2072,7 @@ function ChecklistTab({
 
   return (
     <>
-      {/* ① 顶部两段切换：收行李 / 办手续分开看，清爽不打架 */}
+      {/* ① 顶部三段切换：要带的东西 / 要做的事 / 按天穿搭 */}
       <View className="cl-seg">
         <View
           className={`cl-seg__item ${activeKind === 'PACK' ? 'cl-seg__item--on' : ''}`}
@@ -2086,208 +2099,247 @@ function ChecklistTab({
             {todo.length > 0 ? `${doneOf(todo)}/${todo.length}` : '0'}
           </Text>
         </View>
+        <View
+          className={`cl-seg__item ${activeKind === 'OUTFIT' ? 'cl-seg__item--on' : ''}`}
+          onClick={() => {
+            setActiveKind('OUTFIT');
+            setAdding(false);
+            setOnlyUndone(false);
+          }}
+        >
+          <Text className="cl-seg__label">按天穿搭</Text>
+          {outfitCount !== null && <Text className="cl-seg__num">{outfitCount}</Text>}
+        </View>
       </View>
 
-      {/* 当前分区进度条（有条目时才显示，不占多余高度） */}
-      {currentAll.length > 0 && (
-        <Progress
-          done={currentDone}
-          total={currentAll.length}
-          label={activeKind === 'PACK' ? '行李打包进度' : '行前待办进度'}
+      {activeKind === 'OUTFIT' ? (
+        <OutfitPanel
+          tripId={tripId}
+          familyId={familyId}
+          startDate={startDate}
+          endDate={endDate}
+          readonly={readonly}
+          onCountChange={setOutfitCount}
         />
-      )}
-
-      {/* ② 精简工具栏：按需展开添加面板 + 引用常备清单 + 只看未完成 */}
-      {(!readonly || hasDoneAndUndone) && (
-        <View className="cl-toolbar">
-          {!readonly && (
-            <View
-              className={`cl-toolbar__btn ${adding ? 'cl-toolbar__btn--on' : ''}`}
-              onClick={() => setAdding((v) => !v)}
-            >
-              <Icon name="plus" size={14} />
-              <Text>{activeKind === 'PACK' ? '添加物品' : '添加待办'}</Text>
-            </View>
-          )}
-          {!readonly && activeKind === 'PACK' && (
-            <View
-              className="cl-toolbar__btn cl-toolbar__btn--ghost"
-              onClick={() => setPicking(true)}
-            >
-              <Icon name="package" size={14} />
-              <Text>引用常备清单</Text>
-            </View>
-          )}
-          {hasDoneAndUndone && (
-            <Text
-              className={`chip chip--tiny ${onlyUndone ? 'chip--on' : 'chip--plain'}`}
-              style={{ marginLeft: 'auto' }}
-              onClick={() => setOnlyUndone((v) => !v)}
-            >
-              {activeKind === 'PACK' ? '只看未装' : '只看未办'}
-            </Text>
-          )}
-        </View>
-      )}
-
-      {/* ③ 轻量添加卡片（平时收起，点击「添加」才展开） */}
-      {!readonly && adding && (
-        <View className="card cl-add-card">
-          <View className="add-row" style={{ padding: 0 }}>
-            <Input
-              className="add-row__input"
-              placeholder={
-                activeKind === 'PACK'
-                  ? '输入物品名，如：防晒霜'
-                  : '输入要做的事，如：订门票、寄养宠物'
-              }
-              value={draft}
-              maxlength={64}
-              onInput={(e) => setDraft(e.detail.value)}
-            />
-            <View
-              className={draft.trim() && !busy ? 'add-row__btn' : 'add-row__btn add-row__btn--off'}
-              onClick={busy ? undefined : () => void add()}
-            >
-              <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
-                {busy ? '…' : '加入'}
-              </Text>
-            </View>
-          </View>
-
-          <View className="cl-add-card__opts">
-            <Text
-              className={`chip chip--tiny ${scope === 'SHARED' ? 'chip--on' : 'chip--plain'}`}
-              onClick={() => setScope('SHARED')}
-            >
-              全家可见
-            </Text>
-            <Text
-              className={`chip chip--tiny ${scope === 'PERSONAL' ? 'chip--on' : 'chip--plain'}`}
-              onClick={() => setScope('PERSONAL')}
-            >
-              仅我自己
-            </Text>
-
-            {draftPhoto !== null ? (
-              <View className="cl-add-card__photo">
-                <Image
-                  className="check__thumb"
-                  src={draftPhoto.localPath || draftPhoto.photoUrl}
-                  mode="aspectFill"
-                  onClick={() =>
-                    previewPhotos(
-                      [draftPhoto.localPath || draftPhoto.photoUrl],
-                      draftPhoto.localPath || draftPhoto.photoUrl,
-                    )
-                  }
-                />
-                <Text className="check__rename" onClick={() => setDraftPhoto(null)}>
-                  删图
-                </Text>
-              </View>
-            ) : (
-              <View
-                className="cl-add-card__photo-btn"
-                onClick={photoUploading ? undefined : () => void pickDraftPhoto()}
-              >
-                <Icon name="camera" size={13} />
-                <Text>{photoUploading ? '上传中…' : '配照片'}</Text>
-              </View>
-            )}
-          </View>
-
-          {activeKind === 'PACK' && (
-            <View className="filter-bar filter-bar--compact" style={{ paddingTop: 6 }}>
-              <Text className="cl-item__cat-label">分组</Text>
-              {ITEM_CATEGORIES.map((c) => (
-                <Text
-                  key={c}
-                  className={`chip chip--tiny ${category === c ? 'chip--on' : 'chip--plain'}`}
-                  onClick={() => setCategory(category === c ? '' : c)}
-                >
-                  {c}
-                </Text>
-              ))}
-            </View>
-          )}
-        </View>
-      )}
-
-      {/* ④ 内容列表 */}
-      {currentAll.length === 0 ? (
-        <Empty
-          text={
-            readonly
-              ? activeKind === 'PACK'
-                ? '这次旅行没有打包清单'
-                : '这次旅行没有行前待办'
-              : activeKind === 'PACK'
-                ? '还没有要带的东西。点上方「引用常备清单」一键导入，或点「添加物品」'
-                : '还没有行前待办，比如订门票、办签证、安排家里宠物'
-          }
-        />
-      ) : activeKind === 'TODO' ? (
-        <View className="card card--flush" style={{ marginTop: 10 }}>
-          {visibleItems.map((c) => (
-            <CheckRow
-              key={c.id}
-              item={c}
-              localPhotoPath={localPhotos[c.id]}
-              readonly={readonly}
-              onToggle={(id) => void toggle(id)}
-              onRename={(title) => patchItem(c.id, { name: title })}
-              onUploadPhoto={() => void uploadItemPhoto(c.id)}
-              onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
-              onDelete={() => removeChecklist(c.id, c.title, q.reload)}
-            />
-          ))}
-        </View>
       ) : (
-        /* 要带的东西：按来源清单分卡片展示，每套引用的清单独立折叠并保留内部分组 */
-        <View className="cl-sections">
-          {packSections.map((sec) => {
-            const secDone = doneOf(sec.items);
-            const allDone = sec.items.length > 0 && secDone === sec.items.length;
-            const collapsed = isSectionCollapsed(sec.key, allDone);
-            return (
-              <View key={sec.key} className="card card--flush cl-section">
+        <>
+          {/* 当前分区进度条（有条目时才显示，不占多余高度） */}
+          {currentAll.length > 0 && (
+            <Progress
+              done={currentDone}
+              total={currentAll.length}
+              label={activeKind === 'PACK' ? '行李打包进度' : '行前待办进度'}
+            />
+          )}
+
+          {/* ② 精简工具栏：按需展开添加面板 + 引用常备清单 + 只看未完成 */}
+          {(!readonly || hasDoneAndUndone) && (
+            <View className="cl-toolbar">
+              {!readonly && (
                 <View
-                  className="cl-section__head"
-                  onClick={() => toggleSection(sec.key, collapsed)}
+                  className={`cl-toolbar__btn ${adding ? 'cl-toolbar__btn--on' : ''}`}
+                  onClick={() => setAdding((v) => !v)}
                 >
-                  <View className="cl-section__title-wrap">
-                    <Text className="cl-section__title">{sec.title}</Text>
-                    {sec.source === 'TEMPLATE' && (
-                      <Text className="cl-section__tag">
-                        {sec.scope === 'PERSONAL' ? '私人清单' : '家庭清单'}
-                      </Text>
-                    )}
-                  </View>
-                  <View className="cl-section__right">
-                    {allDone ? (
-                      <Text className="cl-section__badge">已装齐</Text>
-                    ) : (
-                      <Text className="cl-section__count">
-                        {secDone}/{sec.items.length}
-                      </Text>
-                    )}
-                    <Text className={`chev ${collapsed ? '' : 'rotate-180'}`}>
-                      <Icon name="chevron-right" size={16} />
+                  <Icon name="plus" size={14} />
+                  <Text>{activeKind === 'PACK' ? '添加物品' : '添加待办'}</Text>
+                </View>
+              )}
+              {!readonly && activeKind === 'PACK' && (
+                <View
+                  className="cl-toolbar__btn cl-toolbar__btn--ghost"
+                  onClick={() => setPicking(true)}
+                >
+                  <Icon name="package" size={14} />
+                  <Text>引用常备清单</Text>
+                </View>
+              )}
+              {hasDoneAndUndone && (
+                <Text
+                  className={`chip chip--tiny ${onlyUndone ? 'chip--on' : 'chip--plain'}`}
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => setOnlyUndone((v) => !v)}
+                >
+                  {activeKind === 'PACK' ? '只看未装' : '只看未办'}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* ③ 轻量添加卡片（平时收起，点击「添加」才展开） */}
+          {!readonly && adding && (
+            <View className="card cl-add-card">
+              <View className="add-row" style={{ padding: 0 }}>
+                <Input
+                  className="add-row__input"
+                  placeholder={
+                    activeKind === 'PACK'
+                      ? '输入物品名，如：防晒霜'
+                      : '输入要做的事，如：订门票、寄养宠物'
+                  }
+                  value={draft}
+                  maxlength={64}
+                  onInput={(e) => setDraft(e.detail.value)}
+                />
+                <View
+                  className={
+                    draft.trim() && !busy ? 'add-row__btn' : 'add-row__btn add-row__btn--off'
+                  }
+                  onClick={busy ? undefined : () => void add()}
+                >
+                  <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
+                    {busy ? '…' : '加入'}
+                  </Text>
+                </View>
+              </View>
+
+              <View className="cl-add-card__opts">
+                <Text
+                  className={`chip chip--tiny ${scope === 'SHARED' ? 'chip--on' : 'chip--plain'}`}
+                  onClick={() => setScope('SHARED')}
+                >
+                  全家可见
+                </Text>
+                <Text
+                  className={`chip chip--tiny ${scope === 'PERSONAL' ? 'chip--on' : 'chip--plain'}`}
+                  onClick={() => setScope('PERSONAL')}
+                >
+                  仅我自己
+                </Text>
+
+                {draftPhoto !== null ? (
+                  <View className="cl-add-card__photo">
+                    <Image
+                      className="check__thumb"
+                      src={draftPhoto.localPath || draftPhoto.photoUrl}
+                      mode="aspectFill"
+                      onClick={() =>
+                        previewPhotos(
+                          [draftPhoto.localPath || draftPhoto.photoUrl],
+                          draftPhoto.localPath || draftPhoto.photoUrl,
+                        )
+                      }
+                    />
+                    <Text className="check__rename" onClick={() => setDraftPhoto(null)}>
+                      删图
                     </Text>
                   </View>
-                </View>
+                ) : (
+                  <View
+                    className="cl-add-card__photo-btn"
+                    onClick={photoUploading ? undefined : () => void pickDraftPhoto()}
+                  >
+                    <Icon name="camera" size={13} />
+                    <Text>{photoUploading ? '上传中…' : '配照片'}</Text>
+                  </View>
+                )}
+              </View>
 
-                {!collapsed && (
-                  <View className="cl-section__body">
-                    {sec.hasGroups
-                      ? sec.groups.map(({ category: cat, items: rows }) => (
-                          <View key={cat} className="check-group">
-                            <Text className="check-group__title">
-                              {cat}
-                              <Text className="cl-group__count">{rows.length}</Text>
-                            </Text>
-                            {rows.map((c) => (
+              {activeKind === 'PACK' && (
+                <View className="filter-bar filter-bar--compact" style={{ paddingTop: 6 }}>
+                  <Text className="cl-item__cat-label">分组</Text>
+                  {ITEM_CATEGORIES.map((c) => (
+                    <Text
+                      key={c}
+                      className={`chip chip--tiny ${category === c ? 'chip--on' : 'chip--plain'}`}
+                      onClick={() => setCategory(category === c ? '' : c)}
+                    >
+                      {c}
+                    </Text>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* ④ 内容列表 */}
+          {currentAll.length === 0 ? (
+            <Empty
+              text={
+                readonly
+                  ? activeKind === 'PACK'
+                    ? '这次旅行没有打包清单'
+                    : '这次旅行没有行前待办'
+                  : activeKind === 'PACK'
+                    ? '还没有要带的东西。点上方「引用常备清单」一键导入，或点「添加物品」'
+                    : '还没有行前待办，比如订门票、办签证、安排家里宠物'
+              }
+            />
+          ) : activeKind === 'TODO' ? (
+            <View className="card card--flush" style={{ marginTop: 10 }}>
+              {visibleItems.map((c) => (
+                <CheckRow
+                  key={c.id}
+                  item={c}
+                  localPhotoPath={localPhotos[c.id]}
+                  readonly={readonly}
+                  onToggle={(id) => void toggle(id)}
+                  onRename={(title) => patchItem(c.id, { name: title })}
+                  onUploadPhoto={() => void uploadItemPhoto(c.id)}
+                  onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
+                  onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+                />
+              ))}
+            </View>
+          ) : (
+            /* 要带的东西：按来源清单分卡片展示，每套引用的清单独立折叠并保留内部分组 */
+            <View className="cl-sections">
+              {packSections.map((sec) => {
+                const secDone = doneOf(sec.items);
+                const allDone = sec.items.length > 0 && secDone === sec.items.length;
+                const collapsed = isSectionCollapsed(sec.key, allDone);
+                return (
+                  <View key={sec.key} className="card card--flush cl-section">
+                    <View
+                      className="cl-section__head"
+                      onClick={() => toggleSection(sec.key, collapsed)}
+                    >
+                      <View className="cl-section__title-wrap">
+                        <Text className="cl-section__title">{sec.title}</Text>
+                        {sec.source === 'TEMPLATE' && (
+                          <Text className="cl-section__tag">
+                            {sec.scope === 'PERSONAL' ? '私人清单' : '家庭清单'}
+                          </Text>
+                        )}
+                      </View>
+                      <View className="cl-section__right">
+                        {allDone ? (
+                          <Text className="cl-section__badge">已装齐</Text>
+                        ) : (
+                          <Text className="cl-section__count">
+                            {secDone}/{sec.items.length}
+                          </Text>
+                        )}
+                        <Text className={`chev ${collapsed ? '' : 'rotate-180'}`}>
+                          <Icon name="chevron-right" size={16} />
+                        </Text>
+                      </View>
+                    </View>
+
+                    {!collapsed && (
+                      <View className="cl-section__body">
+                        {sec.hasGroups
+                          ? sec.groups.map(({ category: cat, items: rows }) => (
+                              <View key={cat} className="check-group">
+                                <Text className="check-group__title">
+                                  {cat}
+                                  <Text className="cl-group__count">{rows.length}</Text>
+                                </Text>
+                                {rows.map((c) => (
+                                  <CheckRow
+                                    key={c.id}
+                                    item={c}
+                                    localPhotoPath={localPhotos[c.id]}
+                                    readonly={readonly}
+                                    onToggle={(id) => void toggle(id)}
+                                    onRename={(title) => patchItem(c.id, { name: title })}
+                                    onUploadPhoto={() => void uploadItemPhoto(c.id)}
+                                    onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
+                                    onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+                                  />
+                                ))}
+                              </View>
+                            ))
+                          : sec.items.map((c) => (
                               <CheckRow
                                 key={c.id}
                                 item={c}
@@ -2300,36 +2352,23 @@ function ChecklistTab({
                                 onDelete={() => removeChecklist(c.id, c.title, q.reload)}
                               />
                             ))}
-                          </View>
-                        ))
-                      : sec.items.map((c) => (
-                          <CheckRow
-                            key={c.id}
-                            item={c}
-                            localPhotoPath={localPhotos[c.id]}
-                            readonly={readonly}
-                            onToggle={(id) => void toggle(id)}
-                            onRename={(title) => patchItem(c.id, { name: title })}
-                            onUploadPhoto={() => void uploadItemPhoto(c.id)}
-                            onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
-                            onDelete={() => removeChecklist(c.id, c.title, q.reload)}
-                          />
-                        ))}
+                      </View>
+                    )}
                   </View>
-                )}
-              </View>
-            );
-          })}
-        </View>
-      )}
+                );
+              })}
+            </View>
+          )}
 
-      {picking && (
-        <TemplatePickerSheet
-          tripId={tripId}
-          familyId={familyId}
-          onClose={() => setPicking(false)}
-          onApplied={q.reload}
-        />
+          {picking && (
+            <TemplatePickerSheet
+              tripId={tripId}
+              familyId={familyId}
+              onClose={() => setPicking(false)}
+              onApplied={q.reload}
+            />
+          )}
+        </>
       )}
     </>
   );

@@ -18,6 +18,7 @@
 import Taro from '@tarojs/taro';
 import { ApiError, unwrap, type ApiClient } from './client';
 import { backendOutdatedHint } from '../utils/constants';
+import { decodeOutfitNote, encodeOutfitNote } from '../utils/outfitDay';
 import { decodeWishDescription, encodeWishDescription, normalizeWishTags } from '../utils/wishTags';
 import { minorToAmount } from '../utils/fx';
 import type {
@@ -42,6 +43,7 @@ import type {
   MediaAsset,
   MemoryArchive,
   MemorySnapshot,
+  Outfit,
   PresignUploadResult,
   RateTier,
   TransportMode,
@@ -530,6 +532,51 @@ function toItem(raw: Record<string, unknown>): Item {
     quantity: asNumber(raw['quantity']) || 1,
     ...(optString(raw['note']) !== undefined ? { note: optString(raw['note']) } : {}),
     version: asNumber(raw['version']),
+  };
+}
+
+function toOutfit(raw: Record<string, unknown>): Outfit {
+  const decoded = decodeOutfitNote(optString(raw['note']));
+  const rawItems = Array.isArray(raw['items'])
+    ? (raw['items'] as unknown[])
+        .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+        .map(toItem)
+    : undefined;
+  const itemIds =
+    rawItems !== undefined
+      ? rawItems.map((it) => it.id)
+      : Array.isArray(raw['itemIds'])
+        ? (raw['itemIds'] as unknown[]).map((v) => asString(v)).filter((s) => s !== '')
+        : [];
+  const itemCount =
+    rawItems !== undefined
+      ? rawItems.length
+      : raw['itemCount'] !== undefined && raw['itemCount'] !== null
+        ? asNumber(raw['itemCount'])
+        : itemIds.length;
+  const tripIdRaw = raw['tripId'];
+  const tripId = tripIdRaw === null || tripIdRaw === undefined ? null : asString(tripIdRaw) || null;
+
+  return {
+    id: asString(raw['id']),
+    familyId: asString(raw['familyId']),
+    ownerId: asString(raw['ownerId']),
+    tripId,
+    name: asString(raw['name']),
+    ...(decoded.note !== undefined ? { note: decoded.note } : {}),
+    ...(decoded.dayIndex !== undefined ? { dayIndex: decoded.dayIndex } : {}),
+    ...(decoded.dayDate !== undefined ? { dayDate: decoded.dayDate } : {}),
+    ...(decoded.dayLabel !== undefined ? { dayLabel: decoded.dayLabel } : {}),
+    itemIds,
+    ...(rawItems !== undefined ? { items: rawItems } : {}),
+    itemCount,
+    version: asNumber(raw['version']),
+    ...(optString(raw['createdAt']) !== undefined
+      ? { createdAt: optString(raw['createdAt']) }
+      : {}),
+    ...(optString(raw['updatedAt']) !== undefined
+      ? { updatedAt: optString(raw['updatedAt']) }
+      : {}),
   };
 }
 
@@ -1418,6 +1465,99 @@ export function createHttpClient(): ApiClient {
     },
     deleteItem: async (id) => {
       await requestVoid('DELETE', `/items/${id}`);
+    },
+
+    // ---- outfit ----
+    listOutfits: async (query) => {
+      const parts: string[] = [];
+      if (query?.familyId !== undefined)
+        parts.push(`familyId=${encodeURIComponent(query.familyId)}`);
+      if (query?.tripId !== undefined) parts.push(`tripId=${encodeURIComponent(query.tripId)}`);
+      if (query?.mineOnly !== undefined) parts.push(`mineOnly=${query.mineOnly}`);
+      const qs = parts.length > 0 ? `?${parts.join('&')}` : '';
+      const rows = await requestList<Record<string, unknown>>('GET', `/outfits${qs}`);
+      const outfits = rows.map(toOutfit);
+      // 后端列表默认只给 itemCount 不带明细；有搭配物品时并发补全一次详情，供展示与编辑复用
+      await Promise.all(
+        outfits.map(async (outfit, index) => {
+          if (outfit.items !== undefined || outfit.itemCount === 0) return;
+          try {
+            const r = await request<{ outfit: Record<string, unknown> }>(
+              'GET',
+              `/outfits/${outfit.id}`,
+            );
+            outfits[index] = toOutfit(r.outfit);
+          } catch {
+            // 详情拉取失败时保留列表行的 itemCount，避免整表不可用
+          }
+        }),
+      );
+      return outfits;
+    },
+    createOutfit: async (input) => {
+      const encodedNote = encodeOutfitNote({
+        dayIndex: input.dayIndex,
+        dayDate: input.dayDate,
+        note: input.note,
+      });
+      const body: Record<string, unknown> = {
+        familyId: input.familyId,
+        name: input.name,
+        itemIds: input.itemIds,
+        ...(encodedNote !== undefined ? { note: encodedNote } : {}),
+        ...(input.tripId !== undefined ? { tripId: input.tripId } : {}),
+        ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
+      };
+      const r = await request<{ outfit: Record<string, unknown> }>('POST', '/outfits', body);
+      return toOutfit(r.outfit);
+    },
+    updateOutfit: async (id, input) => {
+      const body: Record<string, unknown> = { version: input.version };
+      if (input.name !== undefined) body['name'] = input.name;
+      if (input.tripId !== undefined) body['tripId'] = input.tripId;
+      if (input.itemIds !== undefined) body['itemIds'] = input.itemIds;
+
+      const hasNotePatch = input.note !== undefined;
+      const hasDayPatch = input.dayIndex !== undefined || input.dayDate !== undefined;
+      if (hasNotePatch || hasDayPatch) {
+        let baseDayIndex: number | undefined;
+        let baseDayDate: string | undefined;
+        let baseNote: string | undefined;
+        // 仅传了一半字段（例如只改天数没传备注，或只改备注没传天数）时先读详情合并，防止覆盖另一半
+        if (!hasNotePatch || !hasDayPatch) {
+          try {
+            const cur = await request<{ outfit: Record<string, unknown> }>('GET', `/outfits/${id}`);
+            const decoded = decodeOutfitNote(optString(cur.outfit['note']));
+            baseDayIndex = decoded.dayIndex;
+            baseDayDate = decoded.dayDate;
+            baseNote = decoded.note;
+          } catch {
+            // 详情不可用时按本次入参直接编码
+          }
+        }
+        const nextDayIndex = input.dayIndex === null ? undefined : (input.dayIndex ?? baseDayIndex);
+        const nextDayDate =
+          input.dayDate === null
+            ? undefined
+            : input.dayDate !== undefined
+              ? input.dayDate
+              : input.dayIndex !== undefined
+                ? undefined
+                : baseDayDate;
+        const nextNote = input.note === null ? undefined : (input.note ?? baseNote);
+        const encoded = encodeOutfitNote({
+          dayIndex: nextDayIndex,
+          dayDate: nextDayDate,
+          note: nextNote,
+        });
+        body['note'] = encoded ?? null;
+      }
+
+      const r = await request<{ outfit: Record<string, unknown> }>('PATCH', `/outfits/${id}`, body);
+      return toOutfit(r.outfit);
+    },
+    deleteOutfit: async (id) => {
+      await requestVoid('DELETE', `/outfits/${id}`);
     },
 
     // ---- media ----

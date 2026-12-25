@@ -40,6 +40,9 @@ import type {
   MemoryArchive,
   MemorySnapshot,
   MemoryType,
+  Outfit,
+  OutfitCreateInput,
+  OutfitUpdateInput,
   PhotoMemoryGroup,
   PresignUploadResult,
   RateTier,
@@ -496,6 +499,20 @@ export interface ApiClient {
   ): Promise<Item>;
   /** DELETE /items/:id */
   deleteItem(id: string): Promise<void>;
+
+  // ---- outfit（个人穿搭，PRIVATE 域） ----
+  /** GET /outfits（默认只看本人；mineOnly=false 时代管成员的也可见） */
+  listOutfits(query?: {
+    familyId?: string;
+    tripId?: string;
+    mineOnly?: boolean;
+  }): Promise<Outfit[]>;
+  /** POST /outfits */
+  createOutfit(input: OutfitCreateInput): Promise<Outfit>;
+  /** PATCH /outfits/:id（CAS：version 必传；itemIds 传了即全量替换） */
+  updateOutfit(id: string, input: OutfitUpdateInput): Promise<Outfit>;
+  /** DELETE /outfits/:id */
+  deleteOutfit(id: string): Promise<void>;
 
   // ---- media（用户上传的照片/视频） ----
   /** POST /media/presign —— 预签名上传位，客户端随后直传对象存储 */

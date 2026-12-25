@@ -11,6 +11,7 @@
  */
 
 import { ApiError, unwrap, type ApiClient } from './client';
+import { decodeOutfitNote, encodeOutfitNote } from '../utils/outfitDay';
 import { decodeWishDescription, normalizeWishTags } from '../utils/wishTags';
 import { foreignToCny, isPositiveRate } from '../utils/fx';
 import type {
@@ -34,6 +35,7 @@ import type {
   MediaAsset,
   MemoryArchive,
   MemorySnapshot,
+  Outfit,
   PhotoMemoryGroup,
   PresignUploadResult,
   Trip,
@@ -484,6 +486,71 @@ const ITEMS: Item[] = [
     quantity: 1,
     version: 1,
   },
+  {
+    id: '806',
+    familyId: '10',
+    name: '防晒薄外套',
+    category: '衣物',
+    quantity: 2,
+    version: 1,
+  },
+  {
+    id: '807',
+    familyId: '10',
+    name: '遮阳渔夫帽',
+    category: '衣物',
+    quantity: 2,
+    version: 1,
+  },
+  {
+    id: '808',
+    familyId: '10',
+    name: '轻便运动鞋',
+    category: '衣物',
+    quantity: 2,
+    version: 1,
+  },
+];
+
+interface MockOutfitRecord {
+  id: string;
+  familyId: string;
+  ownerId: string;
+  tripId: string | null;
+  name: string;
+  rawNote?: string;
+  itemIds: string[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 穿搭种子（PRIVATE 域；关联个人物品库衣物/配件） */
+const OUTFITS: MockOutfitRecord[] = [
+  {
+    id: '951',
+    familyId: '10',
+    ownerId: '1',
+    tripId: '102',
+    name: '拜年保暖轻便装',
+    rawNote: '[第1天]\n室外早晚凉，外套配运动鞋好走动',
+    itemIds: ['806', '808'],
+    version: 0,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+  },
+  {
+    id: '952',
+    familyId: '10',
+    ownerId: '1',
+    tripId: '102',
+    name: '走亲戚防晒出行装',
+    rawNote: '[第2天]\n中午太阳晒，带上帽子',
+    itemIds: ['807', '808'],
+    version: 0,
+    createdAt: '2026-12-01T08:10:00.000Z',
+    updatedAt: '2026-12-01T08:10:00.000Z',
+  },
 ];
 
 const EXPENSES: Expense[] = [
@@ -763,7 +830,8 @@ const seq = {
   checklist: 406,
   template: 503,
   expense: 504,
-  item: 805,
+  item: 808,
+  outfit: 952,
   media: 603,
   memory: 901,
 };
@@ -838,6 +906,32 @@ function withNickname<T extends { userId: string | null; nickname?: string | nul
   return { ...m, nickname: m.userId === ME.id ? ME.nickname : (m.nickname ?? null) };
 }
 
+function projectMockOutfit(record: MockOutfitRecord): Outfit {
+  const decoded = decodeOutfitNote(record.rawNote);
+  const items: Item[] = [];
+  for (const itemId of record.itemIds) {
+    const it = state.items.find((x) => x.id === itemId);
+    if (it) items.push({ ...it });
+  }
+  return {
+    id: record.id,
+    familyId: record.familyId,
+    ownerId: record.ownerId,
+    tripId: record.tripId,
+    name: record.name,
+    ...(decoded.note !== undefined ? { note: decoded.note } : {}),
+    ...(decoded.dayIndex !== undefined ? { dayIndex: decoded.dayIndex } : {}),
+    ...(decoded.dayDate !== undefined ? { dayDate: decoded.dayDate } : {}),
+    ...(decoded.dayLabel !== undefined ? { dayLabel: decoded.dayLabel } : {}),
+    itemIds: items.map((it) => it.id),
+    items,
+    itemCount: items.length,
+    version: record.version,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
 /** 可变的 Mock 状态（全域增删改 + 投票/勾选/上传均改这里，刷新后重置） */
 const state = {
   families: [{ ...FAMILY }],
@@ -851,6 +945,7 @@ const state = {
   templates: [...TEMPLATES],
   expenses: [...EXPENSES],
   items: [...ITEMS],
+  outfits: [...OUTFITS],
   media: [...MEDIA],
   memories: [...MEMORIES],
   memorySnapshots: { ...MEMORY_SNAPSHOTS },
@@ -1860,6 +1955,88 @@ export function createMockClient(): ApiClient {
       const i = state.items.findIndex((x) => x.id === id);
       if (i < 0) throw new ApiError(404, '物品不存在');
       state.items.splice(i, 1);
+      await delay();
+    },
+    // ---- outfit（个人穿搭，PRIVATE 域） ----
+    async listOutfits(query) {
+      let list = state.outfits;
+      if (query?.familyId !== undefined) list = list.filter((o) => o.familyId === query.familyId);
+      if (query?.tripId !== undefined) list = list.filter((o) => o.tripId === query.tripId);
+      const projected = [...list]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((o) => projectMockOutfit(o));
+      return respond(projected);
+    },
+    async createOutfit(input) {
+      for (const itemId of input.itemIds) {
+        if (!state.items.some((it) => it.id === itemId)) {
+          throw new ApiError(404, '资源不存在');
+        }
+      }
+      const now = new Date().toISOString();
+      const rawNote = encodeOutfitNote({
+        dayIndex: input.dayIndex,
+        dayDate: input.dayDate,
+        note: input.note,
+      });
+      const record: MockOutfitRecord = {
+        id: nextId('outfit'),
+        familyId: input.familyId,
+        ownerId: input.ownerId ?? ME.id,
+        tripId: input.tripId ?? null,
+        name: input.name,
+        ...(rawNote !== undefined ? { rawNote } : {}),
+        itemIds: [...input.itemIds],
+        version: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.outfits.unshift(record);
+      return respond(projectMockOutfit(record));
+    },
+    async updateOutfit(id, input) {
+      const record = state.outfits.find((o) => o.id === id);
+      if (!record) throw new ApiError(404, '资源不存在');
+      if (record.version !== input.version) {
+        throw new ApiError(409, '该穿搭已被修改，请刷新后重试');
+      }
+      if (input.itemIds !== undefined) {
+        for (const itemId of input.itemIds) {
+          if (!state.items.some((it) => it.id === itemId)) {
+            throw new ApiError(404, '资源不存在');
+          }
+        }
+        record.itemIds = [...input.itemIds];
+      }
+      if (input.name !== undefined) record.name = input.name;
+      if (input.tripId !== undefined) record.tripId = input.tripId;
+      if (input.note !== undefined || input.dayIndex !== undefined || input.dayDate !== undefined) {
+        const current = decodeOutfitNote(record.rawNote);
+        const nextDayIndex =
+          input.dayIndex === null ? undefined : (input.dayIndex ?? current.dayIndex);
+        const nextDayDate =
+          input.dayDate === null
+            ? undefined
+            : input.dayDate !== undefined
+              ? input.dayDate
+              : input.dayIndex !== undefined
+                ? undefined
+                : current.dayDate;
+        const nextNote = input.note === null ? undefined : (input.note ?? current.note);
+        record.rawNote = encodeOutfitNote({
+          dayIndex: nextDayIndex,
+          dayDate: nextDayDate,
+          note: nextNote,
+        });
+      }
+      record.version += 1;
+      record.updatedAt = new Date().toISOString();
+      return respond(projectMockOutfit(record));
+    },
+    async deleteOutfit(id) {
+      const i = state.outfits.findIndex((o) => o.id === id);
+      if (i < 0) throw new ApiError(404, '资源不存在');
+      state.outfits.splice(i, 1);
       await delay();
     },
     // ---- media ----
