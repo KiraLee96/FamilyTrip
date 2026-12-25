@@ -608,8 +608,35 @@ export interface Item {
   category?: string;
   quantity: number;
   note?: string;
+  /** 物品照片 URL（可选） */
+  photoUrl?: string | null;
   /** CAS 乐观锁版本号；更新时必须原样回传 */
   version: number;
+}
+
+/** 个人物品别名（对齐后端 personal_item 概念） */
+export type PersonalItem = Item;
+
+/** 新建个人物品入参（POST /items） */
+export interface ItemCreateInput {
+  familyId: string;
+  name: string;
+  category?: string;
+  quantity?: number;
+  note?: string;
+  /** 物品照片 URL（可选） */
+  photoUrl?: string | null;
+}
+
+/** 更新个人物品入参（PATCH /items/:id，E7 CAS） */
+export interface ItemUpdateInput {
+  version: number;
+  name?: string;
+  category?: string | null;
+  quantity?: number;
+  note?: string | null;
+  /** 物品照片 URL；传 null 清空图片 */
+  photoUrl?: string | null;
 }
 
 /**

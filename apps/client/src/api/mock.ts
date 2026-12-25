@@ -2036,6 +2036,9 @@ export function createMockClient(): ApiClient {
         ...(input.category !== undefined ? { category: input.category } : {}),
         quantity: input.quantity ?? 1,
         ...(input.note !== undefined ? { note: input.note } : {}),
+        ...(input.photoUrl !== undefined && input.photoUrl !== null && input.photoUrl !== ''
+          ? { photoUrl: input.photoUrl }
+          : {}),
         version: 1,
       };
       state.items.push(item);
@@ -2047,9 +2050,19 @@ export function createMockClient(): ApiClient {
       // E7 CAS：version 不匹配 → 409
       if (it.version !== input.version) throw new ApiError(409, '版本冲突，请刷新后重试');
       if (input.name !== undefined) it.name = input.name;
-      if (input.category !== undefined) it.category = input.category ?? undefined;
+      if (input.category !== undefined) {
+        if (input.category === null || input.category === '') delete it.category;
+        else it.category = input.category;
+      }
       if (input.quantity !== undefined) it.quantity = input.quantity;
-      if (input.note !== undefined) it.note = input.note ?? undefined;
+      if (input.note !== undefined) {
+        if (input.note === null || input.note === '') delete it.note;
+        else it.note = input.note;
+      }
+      if (input.photoUrl !== undefined) {
+        if (input.photoUrl === null || input.photoUrl === '') delete it.photoUrl;
+        else it.photoUrl = input.photoUrl;
+      }
       it.version += 1;
       return respond(it);
     },
@@ -2146,19 +2159,21 @@ export function createMockClient(): ApiClient {
       // Mock 无对象存储：uploadUrl 置空即「跳过直传」（上传工具依此判断），
       // fileKey 仍按后端规则生成，保证 confirm 链路形状一致。
       const ext = /\.[A-Za-z0-9]{1,8}$/.exec(input.fileName)?.[0].toLowerCase() ?? '';
-      // AVATAR 用途走用户维度前缀（对齐派发单 D-2026-10-16-01 建议口径 a/<userId>/），
-      // 与家庭媒体 f/<familyId>/ 区分——头像不是家庭照片，不进照片墙
+      // AVATAR / ITEM 用途走用户维度前缀（a/<userId>/、i/<userId>/），不混入家庭照片墙 f/<familyId>/
       const prefix =
-        input.purpose === 'AVATAR' ? `a/${ME.id}` : `f/${state.families[0]?.id ?? FAMILY.id}`;
+        input.purpose === 'AVATAR'
+          ? `a/${ME.id}`
+          : input.purpose === 'ITEM'
+            ? `i/${ME.id}`
+            : `f/${state.families[0]?.id ?? FAMILY.id}`;
       const fileKey = `${prefix}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`;
       return respond<PresignUploadResult>({ uploadUrl: '', expiresIn: 0, fileKey });
     },
     async confirmMediaAsset(input) {
-      // AVATAR 用途不落家庭媒体池（头像是用户资产），返回一个轻量资产行供
-      // 上传链路解链；url 恒为空串，界面按本地路径降级。
-      // 2026-11-05：familyId 与真后端一致置 null（media_asset.family_id 已放宽可空）。
-      if (input.purpose === 'AVATAR') {
-        const avatarAsset: MediaAsset = {
+      // AVATAR / ITEM 用途不落家庭媒体池，返回一个轻量资产行供上传链路解链；
+      // url 恒为空串，界面按本地路径降级。
+      if (input.purpose === 'AVATAR' || input.purpose === 'ITEM') {
+        const userAsset: MediaAsset = {
           id: nextId('media'),
           familyId: null,
           tripId: null,
@@ -2176,7 +2191,7 @@ export function createMockClient(): ApiClient {
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
-        return respond(avatarAsset);
+        return respond(userAsset);
       }
       const asset: MediaAsset = {
         id: nextId('media'),

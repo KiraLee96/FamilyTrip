@@ -11,7 +11,7 @@ import {
   listItemQuerySchema,
   updateItemSchema,
   type CreateItemInput,
-  type ListItemQueryInput
+  type ListItemQueryInput,
 } from './item.schema.js';
 
 export interface ItemDomainOptions {
@@ -56,6 +56,7 @@ export function createItemDomain(o: ItemDomainOptions): ItemDomain {
           category: b.category,
           quantity: b.quantity,
           note: b.note,
+          photoUrl: b.photoUrl,
           ownerId: b.ownerId !== undefined ? BigInt(b.ownerId) : undefined,
         });
         return { data: { item } };

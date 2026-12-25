@@ -547,6 +547,8 @@ model Item {
   category  String? @db.VarChar(32)
   quantity  Int    @default(1)
   note      String? @db.VarChar(256)
+  /// 个人物品照片 URL（可选）
+  photoUrl  String? @map("photo_url") @db.VarChar(1024)
   /// M-Client-2：CAS 乐观锁版本（E7；服务实际读写列，历史 schema 缺失）
   version   BigInt @default(1) @db.UnsignedBigInt
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)

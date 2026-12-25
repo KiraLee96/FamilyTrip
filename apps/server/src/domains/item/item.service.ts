@@ -34,6 +34,7 @@ export class ItemService {
       category?: string;
       quantity: number;
       note?: string;
+      photoUrl?: string | null;
       ownerId?: bigint;
     },
   ): Promise<Record<string, unknown>> {
@@ -53,6 +54,7 @@ export class ItemService {
         category: input.category ?? null,
         quantity: input.quantity,
         note: input.note ?? null,
+        photoUrl: input.photoUrl ?? null,
         // M-Client-2：CAS 版本起值 1（与 mock / checklist A19 口径一致）
         version: 1,
         createdAt: now,
@@ -129,6 +131,7 @@ export class ItemService {
       category?: string | null;
       quantity?: number;
       note?: string | null;
+      photoUrl?: string | null;
     },
   ): Promise<Record<string, unknown>> {
     return this.o.ctx.tx(async (tx) => {
@@ -142,6 +145,7 @@ export class ItemService {
       if (patch.category !== undefined) data['category'] = patch.category;
       if (patch.quantity !== undefined) data['quantity'] = patch.quantity;
       if (patch.note !== undefined) data['note'] = patch.note;
+      if (patch.photoUrl !== undefined) data['photoUrl'] = patch.photoUrl;
 
       const affected = await tx.db.update(
         'item',

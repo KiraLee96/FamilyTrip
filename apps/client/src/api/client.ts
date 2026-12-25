@@ -39,6 +39,8 @@ import type {
   ItineraryCreateInput,
   ItineraryItem,
   Item,
+  ItemCreateInput,
+  ItemUpdateInput,
   JoinFamilyResult,
   JoinTripResult,
   MarkRemindersReadResult,
@@ -491,24 +493,9 @@ export interface ApiClient {
   /** GET /items（默认只看本人；mineOnly=false 时代管成员的也可见） */
   listItems(query?: { category?: string; mineOnly?: boolean }): Promise<Item[]>;
   /** POST /items */
-  createItem(input: {
-    familyId: string;
-    name: string;
-    category?: string;
-    quantity?: number;
-    note?: string;
-  }): Promise<Item>;
+  createItem(input: ItemCreateInput): Promise<Item>;
   /** PATCH /items/:id（CAS：version 必传） */
-  updateItem(
-    id: string,
-    input: {
-      version: number;
-      name?: string;
-      category?: string | null;
-      quantity?: number;
-      note?: string | null;
-    },
-  ): Promise<Item>;
+  updateItem(id: string, input: ItemUpdateInput): Promise<Item>;
   /** DELETE /items/:id */
   deleteItem(id: string): Promise<void>;
 

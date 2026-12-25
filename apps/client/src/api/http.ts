@@ -641,6 +641,7 @@ function toItem(raw: Record<string, unknown>): Item {
     ...(optString(raw['category']) !== undefined ? { category: optString(raw['category']) } : {}),
     quantity: asNumber(raw['quantity']) || 1,
     ...(optString(raw['note']) !== undefined ? { note: optString(raw['note']) } : {}),
+    ...(optString(raw['photoUrl']) !== undefined ? { photoUrl: optString(raw['photoUrl']) } : {}),
     version: asNumber(raw['version']),
   };
 }
@@ -1720,9 +1721,13 @@ export function createHttpClient(): ApiClient {
 
     // ---- media ----
     presignUpload: async (input) => {
-      const familyId = await resolveFamilyId();
+      // AVATAR / ITEM 属于用户个人资产，服务端不要求 familyId，避免未加入家庭的用户被卡住
+      const familyId =
+        input.purpose === 'AVATAR' || input.purpose === 'ITEM'
+          ? undefined
+          : await resolveFamilyId();
       return request<PresignUploadResult>('POST', '/media/presign', {
-        familyId,
+        ...(familyId !== undefined ? { familyId } : {}),
         fileName: input.fileName,
         mimeType: input.mimeType,
         byteSize: input.byteSize,
@@ -1731,12 +1736,15 @@ export function createHttpClient(): ApiClient {
       });
     },
     confirmMediaAsset: async (input: ConfirmMediaAssetInput) => {
-      const familyId = await resolveFamilyId();
+      const familyId =
+        input.purpose === 'AVATAR' || input.purpose === 'ITEM'
+          ? undefined
+          : await resolveFamilyId();
       // compressed：chooseImage 以 compressed 尺寸取图；exifStripped/hadGps 前端
       // 无法确认，保守按未剥离/未检测登记（hadGps && !exifStripped 才会触发
       // 服务端审计 ALERT；真联调时如需服务端兜底剥离再调 /media/strip-exif）。
       const body = {
-        familyId,
+        ...(familyId !== undefined ? { familyId } : {}),
         ...(input.tripId !== undefined ? { tripId: input.tripId } : {}),
         fileKey: input.fileKey,
         mimeType: input.mimeType,

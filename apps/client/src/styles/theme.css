@@ -5426,3 +5426,198 @@ p {
 .booking-copy-btn:active {
   background: var(--line);
 }
+
+
+/* ---------- 个人物品库（缩略图卡片 + 新增/编辑照片表单） ---------- */
+
+.personal-items {
+  margin-top: 6px;
+}
+
+.personal-items__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.personal-items__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.personal-item-card {
+  padding: 12px 14px;
+}
+
+.personal-item-card__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.personal-item-card__thumb {
+  flex: 0 0 auto;
+  width: 60px;
+  height: 60px;
+  border-radius: 10px;
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+}
+
+.personal-item-card__thumb--empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--text-3);
+}
+
+.personal-item-card__thumb-hint {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.personal-item-card__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.personal-item-card__title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.personal-item-card__name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.personal-item-card__qty {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.personal-item-card__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.personal-item-card__note {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+
+.personal-item-card__ops {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.personal-item-card__op {
+  font-size: 12.5px;
+  color: var(--primary);
+  padding: 2px 4px;
+}
+
+.personal-item-card__op--danger {
+  color: #e5484d;
+}
+
+.personal-item-form__qty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.personal-item-form__qty-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--card-sunk);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.personal-item-form__qty-input {
+  width: 84px;
+  text-align: center;
+}
+
+.personal-item-form__upload-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  background: var(--card-sunk);
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+
+.personal-item-form__upload-btn--busy {
+  opacity: 0.65;
+}
+
+.personal-item-form__photo-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.personal-item-form__photo {
+  width: 76px;
+  height: 76px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-sunk);
+  flex: 0 0 auto;
+}
+
+.personal-item-form__photo-ops {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.personal-item-form__photo-btn {
+  font-size: 13px;
+  color: var(--primary);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  text-align: center;
+}
+
+.personal-item-form__photo-btn--danger {
+  color: #e5484d;
+  background: #fdf0f0;
+}
