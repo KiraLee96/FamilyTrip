@@ -1,0 +1,65 @@
+{
+  "generatedAt": "2026-12-25T08:03:07.606Z",
+  "durationMs": 64936,
+  "passed": true,
+  "bugCount": 0,
+  "optimizationCount": 0,
+  "pages": [
+    {
+      "path": "/pages/HomePage",
+      "label": "总览",
+      "loadMs": 2296,
+      "wxmlLen": 12682,
+      "textLen": 245,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-160203\\home.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/PlanPage",
+      "label": "规划",
+      "loadMs": 1962,
+      "wxmlLen": 10727,
+      "textLen": 293,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-160203\\plan.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/TripsPage",
+      "label": "行程",
+      "loadMs": 1935,
+      "wxmlLen": 4553,
+      "textLen": 163,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-160203\\trips.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/ItemsPage",
+      "label": "物品",
+      "loadMs": 2169,
+      "wxmlLen": 4216,
+      "textLen": 212,
+      "screenshot": "",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/ProfilePage",
+      "label": "我的",
+      "loadMs": 2050,
+      "wxmlLen": 6476,
+      "textLen": 118,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-160203\\profile.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    }
+  ],
+  "issues": []
+}

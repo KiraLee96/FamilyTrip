@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { Input, Text, Textarea, View } from '@tarojs/components';
+import { Image, Input, Text, Textarea, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
@@ -32,6 +32,8 @@ import { parsePastedItems } from '../utils/checklistPaste';
 import { groupChecklistItems } from '../utils/checklistGroup';
 import { ITEM_CATEGORIES, templateWriteUnavailableHint } from '../utils/constants';
 import { autoCategorizeItems, guessItemCategory } from '../utils/itemCategory';
+import { previewPhotos } from '../utils/preview';
+import { pickAndUploadItemPhoto } from '../utils/upload';
 
 type Scope = 'SHARED' | 'PERSONAL';
 
@@ -263,8 +265,41 @@ function TemplateCard({
       }
       const moved: ChecklistTemplateItem = { name: cur.name, quantity: cur.quantity };
       if (next !== '') moved.category = next;
+      if (cur.photoUrl !== undefined && cur.photoUrl !== '') moved.photoUrl = cur.photoUrl;
       const ok = await patch({ items: items.map((it, i) => (i === idx ? moved : it)) });
       if (ok) setCatEditIdx(null);
+    },
+    [items, patch],
+  );
+
+  /** 为常备物品上传/更换照片，保存后自动同步到未成行行程 */
+  const uploadItemPhoto = useCallback(
+    async (idx: number) => {
+      const cur = items[idx];
+      if (cur === undefined) return;
+      try {
+        const uploaded = await pickAndUploadItemPhoto();
+        if (uploaded === null) return;
+        const nextItem: ChecklistTemplateItem = { ...cur, photoUrl: uploaded.photoUrl };
+        await patch({ items: items.map((it, i) => (i === idx ? nextItem : it)) });
+      } catch (e: unknown) {
+        void Taro.showToast({
+          title: e instanceof Error ? e.message : '照片上传失败',
+          icon: 'none',
+        });
+      }
+    },
+    [items, patch],
+  );
+
+  /** 移除常备物品照片 */
+  const removeItemPhoto = useCallback(
+    async (idx: number) => {
+      const cur = items[idx];
+      if (cur === undefined) return;
+      const nextItem: ChecklistTemplateItem = { name: cur.name, quantity: cur.quantity };
+      if (cur.category !== undefined && cur.category !== '') nextItem.category = cur.category;
+      await patch({ items: items.map((it, i) => (i === idx ? nextItem : it)) });
     },
     [items, patch],
   );
@@ -351,9 +386,31 @@ function TemplateCard({
                   {list.map((it) => (
                     <View key={`${cat}-${it.name}-${it.idx}`}>
                       <View className="cl-item">
+                        {it.photoUrl !== undefined && it.photoUrl !== '' ? (
+                          <Image
+                            className="check__thumb"
+                            src={it.photoUrl}
+                            mode="aspectFill"
+                            onClick={() => previewPhotos([it.photoUrl!], it.photoUrl!)}
+                          />
+                        ) : null}
                         <Text className="cl-item__name">{it.name}</Text>
                         {it.quantity > 1 ? (
                           <Text className="cl-item__qty">×{it.quantity}</Text>
+                        ) : null}
+                        <View
+                          className="check__icon-act"
+                          onClick={busy ? undefined : () => void uploadItemPhoto(it.idx)}
+                        >
+                          <Icon name="camera" size={13} />
+                        </View>
+                        {it.photoUrl !== undefined && it.photoUrl !== '' ? (
+                          <Text
+                            className="cl-item__cat-edit"
+                            onClick={busy ? undefined : () => void removeItemPhoto(it.idx)}
+                          >
+                            删图
+                          </Text>
                         ) : null}
                         <Text
                           className="cl-item__cat-edit cl-item__rename"

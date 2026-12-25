@@ -33,6 +33,12 @@ import {
 } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
 import { useShareCard } from '../hooks/useShareCard';
+import { useTripMembersMap } from '../hooks/useTripMembersMap';
+import {
+  findPlanConflicts,
+  findPlanTripsNeedingMembers,
+  formatConflictHint,
+} from '../utils/tripConflict';
 
 /** 年度备忘的本地存储 key（原型期不依赖后端；真后端可迁移为家庭备注字段） */
 const MEMO_KEY = 'family-trip-annual-memo';
@@ -125,6 +131,15 @@ export function PlanPage() {
     return set;
   }, [tripsQ.data, year]);
 
+  // 年度规划日期冲突温和提醒（用例 C-06 / C-07）
+  const allTrips = useMemo(() => tripsQ.data ?? [], [tripsQ.data]);
+  const needMemberIds = useMemo(() => findPlanTripsNeedingMembers(allTrips), [allTrips]);
+  const tripMembersMap = useTripMembersMap(needMemberIds);
+  const planConflicts = useMemo(
+    () => findPlanConflicts(allTrips, tripMembersMap),
+    [allTrips, tripMembersMap],
+  );
+
   if (tripsQ.loading || wishesQ.loading) return <Loading />;
   if (tripsQ.error) return <ErrorBox message={tripsQ.error} onRetry={tripsQ.reload} />;
   if (wishesQ.error) return <ErrorBox message={wishesQ.error} onRetry={wishesQ.reload} />;
@@ -209,37 +224,44 @@ export function PlanPage() {
               这个月还没有安排
             </Text>
           ) : (
-            monthTrips.map((t) => (
-              <Link
-                key={t.id}
-                to={`/trips/${t.id}`}
-                className="trip"
-                style={{ marginTop: 10, marginBottom: 0, padding: 14 }}
-              >
-                <View className="trip__top">
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text className="trip__title" style={{ fontSize: 15.5 }}>
-                      {t.title}
-                    </Text>
-                    <View className="trip__meta">
-                      <Text>
-                        <Icon name="map-pin" size={13} />
-                        {(t.destinations ?? []).map((d) => d.name).join(' · ') || '目的地待定'}
+            monthTrips.map((t) => {
+              const conflicts = planConflicts.get(t.id) ?? [];
+              const hint = formatConflictHint(conflicts);
+              return (
+                <Link
+                  key={t.id}
+                  to={`/trips/${t.id}`}
+                  className="trip"
+                  style={{ marginTop: 10, marginBottom: 0, padding: 14 }}
+                >
+                  <View className="trip__top">
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text className="trip__title" style={{ fontSize: 15.5 }}>
+                        {t.title}
                       </Text>
-                      <Text>
-                        <Icon name="calendar" size={13} />
-                        {dateRange(t)}
-                      </Text>
-                      <Text>
-                        <Icon name="users" size={13} />
-                        {memberCount} 人同行
-                      </Text>
+                      <View className="trip__meta">
+                        <Text>
+                          <Icon name="map-pin" size={13} />
+                          {(t.destinations ?? []).map((d) => d.name).join(' · ') || '目的地待定'}
+                        </Text>
+                        <Text>
+                          <Icon name="calendar" size={13} />
+                          {dateRange(t)}
+                        </Text>
+                        <Text>
+                          <Icon name="users" size={13} />
+                          {t.memberCount ?? memberCount} 人同行
+                        </Text>
+                      </View>
                     </View>
+                    <StatusChip status={t.status} />
                   </View>
-                  <StatusChip status={t.status} />
-                </View>
-              </Link>
-            ))
+                  {hint ? (
+                    <Text className="conflict-hint conflict-hint--inline">{hint}</Text>
+                  ) : null}
+                </Link>
+              );
+            })
           )}
         </View>
       </View>

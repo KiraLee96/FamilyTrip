@@ -9,7 +9,6 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
 import { Image, Input, Map, Picker, Text, Textarea, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import { Link } from '../nav/Link';
@@ -41,7 +40,13 @@ import { PageLayout } from '../components/PageLayout';
 import { RegionSheet } from '../components/RegionPicker';
 import { Progress, StatusChip, dateRange, shortDate, weekday } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
+import { useTripMembersMap } from '../hooks/useTripMembersMap';
 import { rangeText } from '../utils/calendar';
+import {
+  findTripConflicts,
+  findTripsNeedingMembers,
+  formatConflictHint,
+} from '../utils/tripConflict';
 import { DEFAULT_CENTER, resolveCityCenter } from '../utils/cityCoords';
 import { tripDayNo } from '../utils/dateRange';
 import {
@@ -55,10 +60,11 @@ import {
   tripDisplayStatus,
   tripIsEnded,
 } from '../utils/constants';
-import { groupChecklistItems } from '../utils/checklistGroup';
+import { groupPackItemsByTemplate } from '../utils/checklistGroup';
+import { guessItemCategory } from '../utils/itemCategory';
 import { describeChooseLocationFailure, runLocationPicker } from '../utils/locationPicker';
 import { previewPhotos } from '../utils/preview';
-import { pickAndUploadPhotos } from '../utils/upload';
+import { pickAndUploadItemPhoto, pickAndUploadPhotos } from '../utils/upload';
 import {
   MAX_BATCH_SLOTS,
   cleanItineraryBlocks,
@@ -514,6 +520,7 @@ function TripDetailContent() {
       {editingTrip && !ro && (
         <TripForm
           trip={t}
+          members={tripMembers}
           onDone={() => {
             setEditingTrip(false);
             trip.reload();
@@ -675,10 +682,12 @@ function TripDetailContent() {
  */
 function TripForm({
   trip,
+  members,
   onDone,
   onCancel,
 }: {
   trip: Trip;
+  members: Array<{ userId: string | null; displayName: string }>;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -693,6 +702,36 @@ function TripForm({
   /** 地区选择抽屉：regionOpen 控制显隐，regionIdx 记录「改哪一行」（null = 新增） */
   const [regionOpen, setRegionOpen] = useState(false);
   const [regionIdx, setRegionIdx] = useState<number | null>(null);
+
+  const tripsQ = useAsync(
+    useCallback(() => api.listTrips(), []),
+    [],
+  );
+  const existingTrips = useMemo(() => tripsQ.data ?? [], [tripsQ.data]);
+  const selfParticipants = useMemo(
+    () => members.map((m) => ({ userId: m.userId, displayName: m.displayName })),
+    [members],
+  );
+  const needMemberIds = useMemo(
+    () => findTripsNeedingMembers({ excludeTripId: trip.id, startDate, endDate }, existingTrips),
+    [trip.id, startDate, endDate, existingTrips],
+  );
+  const tripMembersMap = useTripMembersMap(needMemberIds);
+  const conflicts = useMemo(
+    () =>
+      findTripConflicts(
+        {
+          excludeTripId: trip.id,
+          startDate,
+          endDate,
+          participants: selfParticipants,
+        },
+        existingTrips,
+        tripMembersMap,
+      ),
+    [trip.id, startDate, endDate, selfParticipants, existingTrips, tripMembersMap],
+  );
+  const conflictHint = useMemo(() => formatConflictHint(conflicts), [conflicts]);
 
   const openRegionFor = (idx: number | null): void => {
     setRegionIdx(idx);
@@ -774,6 +813,7 @@ function TripForm({
           </Text>
           <Icon name="chevron-right" size={16} className="rotate-90 muted" />
         </View>
+        {conflictHint ? <Text className="conflict-hint">{conflictHint}</Text> : null}
       </View>
       {(startDate !== '' || endDate !== '') && (
         <Text
@@ -1837,43 +1877,65 @@ function ChecklistTab({
     useCallback(() => api.listTripChecklist(tripId), [tripId]),
     [tripId],
   );
-  /** toggle 的本地覆盖（与既有模式一致，避免整表重拉闪烁） */
+  // 兜底拉一次长期清单列表，仅用于老后端未返回 templateName 时补全清单名
+  const tplQ = useAsync(
+    useCallback(
+      () => api.listChecklistTemplates(familyId === '' ? undefined : familyId).catch(() => []),
+      [familyId],
+    ),
+    [familyId],
+  );
+  /** toggle / 编辑的本地覆盖（避免整表重拉闪烁） */
   const [local, setLocal] = useState<Record<string, ChecklistItem>>({});
+  /** 本地上传的照片临时路径缓存（Mock 或即时预览兜底） */
+  const [localPhotos, setLocalPhotos] = useState<Record<string, string>>({});
+  /** 当前分区：要带的东西 / 要做的事 */
+  const [activeKind, setActiveKind] = useState<'PACK' | 'TODO'>('PACK');
+  /** 只看未完成 */
+  const [onlyUndone, setOnlyUndone] = useState(false);
+  /** 各清单区块的折叠覆盖（true = 折叠，false = 展开；未记录则按“已装齐默认折叠”） */
+  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
+  /** 添加面板展开状态与草稿 */
+  const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
   const [scope, setScope] = useState<'SHARED' | 'PERSONAL'>('SHARED');
-  /** 新增项归属哪一类（2026-10-27 需求③：待办 / 打包） */
-  const [kind, setKind] = useState<'PACK' | 'TODO'>('PACK');
-  /** 新增项的分组（issue #32）；'' = 不分组 */
   const [category, setCategory] = useState('');
+  const [draftPhoto, setDraftPhoto] = useState<{ photoUrl: string; localPath: string } | null>(
+    null,
+  );
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   /** 「引用长期清单」弹层开关 */
   const [picking, setPicking] = useState(false);
+
+  const templateNameLookup = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const tpl of tplQ.data ?? []) {
+      map[tpl.id] = tpl.name;
+    }
+    return map;
+  }, [tplQ.data]);
 
   if (q.loading) return <Loading />;
   if (q.error) return <ErrorBox message={q.error} onRetry={q.reload} />;
 
   const list = (q.data ?? []).map((c) => local[c.id] ?? c);
-  /**
-   * 两类清单分开算（2026-10-27 需求③「需要做的事项」与「需要带的东西」是两回事）：
-   *   TODO → 行前动作（订门票 / 办签证 / 给猫找寄养）
-   *   PACK → 打包物品（身份证 / 充电宝 x2）
-   * 混成一个列表时，"勾了几项"这个进度没有意义 —— 订完门票不等于收拾好行李。
-   * 老后端 / 历史行没有 kind → 归 PACK（历史清单装的全是打包物品）。
-   */
   const todo = list.filter((c) => c.kind === 'TODO');
   const pack = list.filter((c) => c.kind !== 'TODO');
   const doneOf = (arr: ChecklistItem[]): number => arr.filter((c) => c.done).length;
-  /**
-   * 物品分组（issue #32）：只有存在分组信息的项才显示分组标题。
-   * 历史清单（全部未分组）保持原来的平铺样式，不凭空多一个「未分类」标题。
-   */
-  const packHasGroups = pack.some((c) => c.category !== undefined && c.category !== '');
-  const packGroups = groupChecklistItems(pack);
+
+  const currentAll = activeKind === 'PACK' ? pack : todo;
+  const currentDone = doneOf(currentAll);
+  const hasDoneAndUndone = currentDone > 0 && currentDone < currentAll.length;
+  const visibleItems = onlyUndone ? currentAll.filter((c) => !c.done) : currentAll;
+
+  /** 要带的东西按来源清单分组（引用的每套清单独立卡片，手动补充归「本次额外携带」） */
+  const packSections =
+    activeKind === 'PACK' ? groupPackItemsByTemplate(visibleItems, templateNameLookup) : [];
 
   const toggle = async (id: string) => {
     const cur = list.find((c) => c.id === id);
     try {
-      // 目标态由客户端算好再投递（显式传 checked）：连点时「取反」会把两次点击抵销
       const next = await api.toggleChecklistItem(id, !(cur?.done ?? false));
       setLocal((m) => ({ ...m, [id]: next }));
     } catch {
@@ -1881,26 +1943,60 @@ function ChecklistTab({
     }
   };
 
-  /**
-   * 改清单项名称（issue #32「清单中的物品可编辑名称并保存生效」）。
-   * PATCH 走 CAS：带上列表里的 version，别人刚改过会 409，提示刷新重试。
-   */
-  const rename = async (id: string, title: string): Promise<boolean> => {
+  /** 改清单项（改名 / 改照片），CAS 冲突时重拉 */
+  const patchItem = async (
+    id: string,
+    patch: { name?: string; photoUrl?: string | null },
+    localPhotoPath?: string,
+  ): Promise<boolean> => {
     const cur = list.find((c) => c.id === id);
     if (cur === undefined) return false;
     try {
       const next = await api.updateChecklistItem(id, {
         version: cur.version ?? 0,
-        name: title,
+        ...patch,
       });
       setLocal((m) => ({ ...m, [id]: next }));
+      if (localPhotoPath !== undefined) {
+        setLocalPhotos((m) => ({ ...m, [id]: localPhotoPath }));
+      } else if (patch.photoUrl === null) {
+        setLocalPhotos((m) => {
+          const copy = { ...m };
+          delete copy[id];
+          return copy;
+        });
+      }
       q.reload();
       return true;
     } catch (e: unknown) {
-      // 版本冲突等失败：提示服务端原因并重拉，界面回到服务端的真相
-      void Taro.showToast({ title: e instanceof Error ? e.message : '改名失败', icon: 'none' });
+      void Taro.showToast({ title: e instanceof Error ? e.message : '保存失败', icon: 'none' });
       q.reload();
       return false;
+    }
+  };
+
+  /** 为已有清单项上传/更换照片 */
+  const uploadItemPhoto = async (id: string): Promise<void> => {
+    try {
+      const uploaded = await pickAndUploadItemPhoto();
+      if (uploaded === null) return;
+      const ok = await patchItem(id, { photoUrl: uploaded.photoUrl }, uploaded.localPath);
+      if (ok) void Taro.showToast({ title: '照片已保存', icon: 'none' });
+    } catch (e: unknown) {
+      void Taro.showToast({ title: e instanceof Error ? e.message : '照片上传失败', icon: 'none' });
+    }
+  };
+
+  /** 新增面板选图 */
+  const pickDraftPhoto = async (): Promise<void> => {
+    setPhotoUploading(true);
+    try {
+      const uploaded = await pickAndUploadItemPhoto();
+      if (uploaded !== null) setDraftPhoto(uploaded);
+    } catch (e: unknown) {
+      void Taro.showToast({ title: e instanceof Error ? e.message : '照片上传失败', icon: 'none' });
+    } finally {
+      setPhotoUploading(false);
     }
   };
 
@@ -1909,26 +2005,26 @@ function ChecklistTab({
     if (!name) return;
     setBusy(true);
     try {
+      // 打包物品未手动选分组时，按名称自动猜一个常用分类（猜不到留空）
+      const resolvedCat =
+        activeKind === 'PACK' ? (category !== '' ? category : guessItemCategory(name)) : '';
       const created = await api.createChecklistItem({
         tripId,
         familyId,
         name,
         scope,
-        kind,
-        // 只有打包物品需要分组；'' 不传（不存空串分组）
-        ...(kind === 'PACK' && category !== '' ? { category } : {}),
+        kind: activeKind,
+        ...(resolvedCat !== '' ? { category: resolvedCat } : {}),
+        ...(draftPhoto !== null ? { photoUrl: draftPhoto.photoUrl } : {}),
       });
+      if (draftPhoto !== null) {
+        setLocalPhotos((m) => ({ ...m, [created.id]: draftPhoto.localPath }));
+      }
       setDraft('');
+      setCategory('');
+      setDraftPhoto(null);
       q.reload();
-      /**
-       * 旧后端 `createChecklistItemSchema` 没有 `kind` → Zod strip → 200 OK，
-       * 但条目落库时用的是默认值 PACK。用户明明选了「要做的事」，结果出现在
-       * 「要带的东西」里 —— 不解释清楚就是一次"功能坏了"的投诉。
-       *
-       * 🔴 这里**不抛错**：条目已经在服务端建好了，抛错会让用户以为没成功而重复提交，
-       *    真正该做的是「照实显示 + 明确告知」。列表已 reload，用户能看到它落在哪。
-       */
-      if (created.kind !== kind) {
+      if (created.kind !== activeKind) {
         void Taro.showToast({
           title: backendOutdatedHint('后端不认识清单分类 kind，这条已落到「要带的东西」'),
           icon: 'none',
@@ -1941,125 +2037,158 @@ function ChecklistTab({
       setBusy(false);
     }
   };
+
+  const isSectionCollapsed = (key: string, allDone: boolean): boolean => {
+    const manual = collapsedMap[key];
+    return manual !== undefined ? manual : allDone;
+  };
+
+  const toggleSection = (key: string, currentlyCollapsed: boolean): void => {
+    setCollapsedMap((m) => ({ ...m, [key]: !currentlyCollapsed }));
+  };
+
   return (
     <>
-      {/* 两条独立进度：待办做完 ≠ 行李收好，合成一条会让两边都不准 */}
-      <Progress done={doneOf(todo)} total={todo.length} label="要做的事" />
-      <Progress done={doneOf(pack)} total={pack.length} label="要带的东西" />
-
-      {/* 引用长期清单：把「家庭常用 / 我的常用」一次性拉进来，不用重敲一遍 */}
-      {!readonly && (
-        <View className="cl-quick" onClick={() => setPicking(true)}>
-          <Icon name="package" size={15} />
-          <Text className="cl-quick__text">从长期清单引用</Text>
-          <Text className="cl-quick__hint">家庭清单 / 我的清单</Text>
+      {/* ① 顶部两段切换：收行李 / 办手续分开看，清爽不打架 */}
+      <View className="cl-seg">
+        <View
+          className={`cl-seg__item ${activeKind === 'PACK' ? 'cl-seg__item--on' : ''}`}
+          onClick={() => {
+            setActiveKind('PACK');
+            setOnlyUndone(false);
+          }}
+        >
+          <Text className="cl-seg__label">要带的东西</Text>
+          <Text className="cl-seg__num">
+            {pack.length > 0 ? `${doneOf(pack)}/${pack.length}` : '0'}
+          </Text>
         </View>
-      )}
+        <View
+          className={`cl-seg__item ${activeKind === 'TODO' ? 'cl-seg__item--on' : ''}`}
+          onClick={() => {
+            setActiveKind('TODO');
+            setCategory('');
+            setOnlyUndone(false);
+          }}
+        >
+          <Text className="cl-seg__label">要做的事</Text>
+          <Text className="cl-seg__num">
+            {todo.length > 0 ? `${doneOf(todo)}/${todo.length}` : '0'}
+          </Text>
+        </View>
+      </View>
 
-      {list.length === 0 && (
-        <Empty
-          text={
-            readonly
-              ? '还没有清单项'
-              : '还没有清单项。可以从长期清单引用，或新建行程自动带的往返票/住宿/证件/充电'
-          }
+      {/* 当前分区进度条（有条目时才显示，不占多余高度） */}
+      {currentAll.length > 0 && (
+        <Progress
+          done={currentDone}
+          total={currentAll.length}
+          label={activeKind === 'PACK' ? '行李打包进度' : '行前待办进度'}
         />
       )}
 
-      {todo.length > 0 && (
-        <View className="card card--flush" style={{ marginTop: 12 }}>
-          <RowLabel>要做的事（{todo.length}）</RowLabel>
-          {todo.map((c) => (
-            <CheckRow
-              key={c.id}
-              item={c}
-              readonly={readonly}
-              onToggle={(id) => void toggle(id)}
-              onRename={(title) => rename(c.id, title)}
-              onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+      {/* ② 精简工具栏：按需展开添加面板 + 引用常备清单 + 只看未完成 */}
+      {(!readonly || hasDoneAndUndone) && (
+        <View className="cl-toolbar">
+          {!readonly && (
+            <View
+              className={`cl-toolbar__btn ${adding ? 'cl-toolbar__btn--on' : ''}`}
+              onClick={() => setAdding((v) => !v)}
+            >
+              <Icon name="plus" size={14} />
+              <Text>{activeKind === 'PACK' ? '添加物品' : '添加待办'}</Text>
+            </View>
+          )}
+          {!readonly && activeKind === 'PACK' && (
+            <View
+              className="cl-toolbar__btn cl-toolbar__btn--ghost"
+              onClick={() => setPicking(true)}
+            >
+              <Icon name="package" size={14} />
+              <Text>引用常备清单</Text>
+            </View>
+          )}
+          {hasDoneAndUndone && (
+            <Text
+              className={`chip chip--tiny ${onlyUndone ? 'chip--on' : 'chip--plain'}`}
+              style={{ marginLeft: 'auto' }}
+              onClick={() => setOnlyUndone((v) => !v)}
+            >
+              {activeKind === 'PACK' ? '只看未装' : '只看未办'}
+            </Text>
+          )}
+        </View>
+      )}
+
+      {/* ③ 轻量添加卡片（平时收起，点击「添加」才展开） */}
+      {!readonly && adding && (
+        <View className="card cl-add-card">
+          <View className="add-row" style={{ padding: 0 }}>
+            <Input
+              className="add-row__input"
+              placeholder={
+                activeKind === 'PACK'
+                  ? '输入物品名，如：防晒霜'
+                  : '输入要做的事，如：订门票、寄养宠物'
+              }
+              value={draft}
+              maxlength={64}
+              onInput={(e) => setDraft(e.detail.value)}
             />
-          ))}
-        </View>
-      )}
-
-      {pack.length > 0 && (
-        <View className="card card--flush" style={{ marginTop: todo.length > 0 ? 10 : 12 }}>
-          <RowLabel>要带的东西（{pack.length}）</RowLabel>
-          {/*
-            分组展示（issue #32）：引用长期清单时分组随条目带过来，
-            这里按分组显示件数；历史清单全是未分组，保持原来的平铺。
-          */}
-          {packHasGroups
-            ? packGroups.map(({ category: cat, items: rows }) => (
-                <View key={cat} className="check-group">
-                  <Text className="check-group__title">
-                    {cat}
-                    <Text className="cl-group__count">{rows.length}</Text>
-                  </Text>
-                  {rows.map((c) => (
-                    <CheckRow
-                      key={c.id}
-                      item={c}
-                      readonly={readonly}
-                      onToggle={(id) => void toggle(id)}
-                      onRename={(title) => rename(c.id, title)}
-                      onDelete={() => removeChecklist(c.id, c.title, q.reload)}
-                    />
-                  ))}
-                </View>
-              ))
-            : pack.map((c) => (
-                <CheckRow
-                  key={c.id}
-                  item={c}
-                  readonly={readonly}
-                  onToggle={(id) => void toggle(id)}
-                  onRename={(title) => rename(c.id, title)}
-                  onDelete={() => removeChecklist(c.id, c.title, q.reload)}
-                />
-              ))}
-        </View>
-      )}
-
-      {!readonly && (
-        <View className="card card--flush">
-          {/* ① 先选「这是要办的事还是带的东西」—— 两类混着加，清单就没法用了 */}
-          <View className="filter-bar filter-bar--compact" style={{ padding: '0 14px 4px' }}>
-            <Text
-              className={`chip ${kind === 'TODO' ? 'chip--on' : 'chip--plain'}`}
-              onClick={() => {
-                setKind('TODO');
-                // 分组只属于打包物品，切到待办时清掉，避免顺手把「证件」带入待办
-                setCategory('');
-              }}
+            <View
+              className={draft.trim() && !busy ? 'add-row__btn' : 'add-row__btn add-row__btn--off'}
+              onClick={busy ? undefined : () => void add()}
             >
-              要做的事
-            </Text>
-            <Text
-              className={`chip ${kind === 'PACK' ? 'chip--on' : 'chip--plain'}`}
-              onClick={() => setKind('PACK')}
-            >
-              要带的东西
-            </Text>
+              <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
+                {busy ? '…' : '加入'}
+              </Text>
+            </View>
           </View>
-          {/* ② 再选可见范围 */}
-          <View className="filter-bar filter-bar--compact" style={{ padding: '0 14px 8px' }}>
+
+          <View className="cl-add-card__opts">
             <Text
-              className={`chip ${scope === 'SHARED' ? 'chip--on' : 'chip--plain'}`}
+              className={`chip chip--tiny ${scope === 'SHARED' ? 'chip--on' : 'chip--plain'}`}
               onClick={() => setScope('SHARED')}
             >
               全家可见
             </Text>
             <Text
-              className={`chip ${scope === 'PERSONAL' ? 'chip--on' : 'chip--plain'}`}
+              className={`chip chip--tiny ${scope === 'PERSONAL' ? 'chip--on' : 'chip--plain'}`}
               onClick={() => setScope('PERSONAL')}
             >
               仅我自己
             </Text>
+
+            {draftPhoto !== null ? (
+              <View className="cl-add-card__photo">
+                <Image
+                  className="check__thumb"
+                  src={draftPhoto.localPath || draftPhoto.photoUrl}
+                  mode="aspectFill"
+                  onClick={() =>
+                    previewPhotos(
+                      [draftPhoto.localPath || draftPhoto.photoUrl],
+                      draftPhoto.localPath || draftPhoto.photoUrl,
+                    )
+                  }
+                />
+                <Text className="check__rename" onClick={() => setDraftPhoto(null)}>
+                  删图
+                </Text>
+              </View>
+            ) : (
+              <View
+                className="cl-add-card__photo-btn"
+                onClick={photoUploading ? undefined : () => void pickDraftPhoto()}
+              >
+                <Icon name="camera" size={13} />
+                <Text>{photoUploading ? '上传中…' : '配照片'}</Text>
+              </View>
+            )}
           </View>
-          {/* ③ 打包物品再选分组（issue #32「新增项可加分组」）；不做选择 = 未分组 */}
-          {kind === 'PACK' && (
-            <View className="filter-bar filter-bar--compact" style={{ padding: '0 14px 8px' }}>
+
+          {activeKind === 'PACK' && (
+            <View className="filter-bar filter-bar--compact" style={{ paddingTop: 6 }}>
               <Text className="cl-item__cat-label">分组</Text>
               {ITEM_CATEGORIES.map((c) => (
                 <Text
@@ -2072,23 +2201,115 @@ function ChecklistTab({
               ))}
             </View>
           )}
-          <View className="add-row">
-            <Input
-              className="add-row__input"
-              placeholder="添加这次专属的物品，如：防晒霜"
-              value={draft}
-              maxlength={64}
-              onInput={(e) => setDraft(e.detail.value)}
+        </View>
+      )}
+
+      {/* ④ 内容列表 */}
+      {currentAll.length === 0 ? (
+        <Empty
+          text={
+            readonly
+              ? activeKind === 'PACK'
+                ? '这次旅行没有打包清单'
+                : '这次旅行没有行前待办'
+              : activeKind === 'PACK'
+                ? '还没有要带的东西。点上方「引用常备清单」一键导入，或点「添加物品」'
+                : '还没有行前待办，比如订门票、办签证、安排家里宠物'
+          }
+        />
+      ) : activeKind === 'TODO' ? (
+        <View className="card card--flush" style={{ marginTop: 10 }}>
+          {visibleItems.map((c) => (
+            <CheckRow
+              key={c.id}
+              item={c}
+              localPhotoPath={localPhotos[c.id]}
+              readonly={readonly}
+              onToggle={(id) => void toggle(id)}
+              onRename={(title) => patchItem(c.id, { name: title })}
+              onUploadPhoto={() => void uploadItemPhoto(c.id)}
+              onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
+              onDelete={() => removeChecklist(c.id, c.title, q.reload)}
             />
-            <View
-              className={draft.trim() && !busy ? 'add-row__btn' : 'add-row__btn add-row__btn--off'}
-              onClick={busy ? undefined : () => void add()}
-            >
-              <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
-                {busy ? '…' : '添加'}
-              </Text>
-            </View>
-          </View>
+          ))}
+        </View>
+      ) : (
+        /* 要带的东西：按来源清单分卡片展示，每套引用的清单独立折叠并保留内部分组 */
+        <View className="cl-sections">
+          {packSections.map((sec) => {
+            const secDone = doneOf(sec.items);
+            const allDone = sec.items.length > 0 && secDone === sec.items.length;
+            const collapsed = isSectionCollapsed(sec.key, allDone);
+            return (
+              <View key={sec.key} className="card card--flush cl-section">
+                <View
+                  className="cl-section__head"
+                  onClick={() => toggleSection(sec.key, collapsed)}
+                >
+                  <View className="cl-section__title-wrap">
+                    <Text className="cl-section__title">{sec.title}</Text>
+                    {sec.source === 'TEMPLATE' && (
+                      <Text className="cl-section__tag">
+                        {sec.scope === 'PERSONAL' ? '私人清单' : '家庭清单'}
+                      </Text>
+                    )}
+                  </View>
+                  <View className="cl-section__right">
+                    {allDone ? (
+                      <Text className="cl-section__badge">已装齐</Text>
+                    ) : (
+                      <Text className="cl-section__count">
+                        {secDone}/{sec.items.length}
+                      </Text>
+                    )}
+                    <Text className={`chev ${collapsed ? '' : 'rotate-180'}`}>
+                      <Icon name="chevron-right" size={16} />
+                    </Text>
+                  </View>
+                </View>
+
+                {!collapsed && (
+                  <View className="cl-section__body">
+                    {sec.hasGroups
+                      ? sec.groups.map(({ category: cat, items: rows }) => (
+                          <View key={cat} className="check-group">
+                            <Text className="check-group__title">
+                              {cat}
+                              <Text className="cl-group__count">{rows.length}</Text>
+                            </Text>
+                            {rows.map((c) => (
+                              <CheckRow
+                                key={c.id}
+                                item={c}
+                                localPhotoPath={localPhotos[c.id]}
+                                readonly={readonly}
+                                onToggle={(id) => void toggle(id)}
+                                onRename={(title) => patchItem(c.id, { name: title })}
+                                onUploadPhoto={() => void uploadItemPhoto(c.id)}
+                                onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
+                                onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+                              />
+                            ))}
+                          </View>
+                        ))
+                      : sec.items.map((c) => (
+                          <CheckRow
+                            key={c.id}
+                            item={c}
+                            localPhotoPath={localPhotos[c.id]}
+                            readonly={readonly}
+                            onToggle={(id) => void toggle(id)}
+                            onRename={(title) => patchItem(c.id, { name: title })}
+                            onUploadPhoto={() => void uploadItemPhoto(c.id)}
+                            onRemovePhoto={() => void patchItem(c.id, { photoUrl: null })}
+                            onDelete={() => removeChecklist(c.id, c.title, q.reload)}
+                          />
+                        ))}
+                  </View>
+                )}
+              </View>
+            );
+          })}
         </View>
       )}
 
@@ -2213,32 +2434,32 @@ function removeChecklist(id: string, title: string, onDone: () => void): void {
   });
 }
 
-function RowLabel({ children }: { children: ReactNode }) {
-  return (
-    <Text className="muted" style={{ padding: '10px 14px 6px', fontSize: 11.5, fontWeight: 600 }}>
-      {children}
-    </Text>
-  );
-}
-
 function CheckRow({
   item,
+  localPhotoPath,
   readonly = false,
   onToggle,
   onRename,
+  onUploadPhoto,
+  onRemovePhoto,
   onDelete,
 }: {
   item: ChecklistItem;
-  /** 只读态：不勾选、不改名、不删除（勾选即 PATCH，属修改） */
+  /** 本会话刚上传的照片本地路径（即时预览兜底） */
+  localPhotoPath?: string;
+  /** 只读态：不勾选、不编辑、不删除 */
   readonly?: boolean;
   onToggle: (id: string) => void;
-  /** 改名保存（issue #32）；成功返回 true 以收起编辑框 */
   onRename: (title: string) => Promise<boolean>;
+  onUploadPhoto: () => void;
+  onRemovePhoto: () => void;
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.title);
   const [saving, setSaving] = useState(false);
+
+  const photoSrc = localPhotoPath ?? item.photoUrl ?? '';
 
   const save = async (): Promise<void> => {
     const next = draft.trim();
@@ -2261,60 +2482,82 @@ function CheckRow({
         <Text className="check__box">
           <Icon name={item.done ? 'check' : 'circle'} size={19} />
         </Text>
-        <Text className="check__text">{item.title}</Text>
+        {photoSrc !== '' && (
+          <Image
+            className="check__thumb"
+            src={photoSrc}
+            mode="aspectFill"
+            onClick={(e) => {
+              e.stopPropagation();
+              previewPhotos([photoSrc], photoSrc);
+            }}
+          />
+        )}
+        <View className="check__main">
+          <Text className="check__text">{item.title}</Text>
+          {(item.quantity ?? 1) > 1 && <Text className="check__qty">×{item.quantity}</Text>}
+        </View>
         {item.assigneeName && <Text className="check__who">{item.assigneeName}</Text>}
+        {!readonly && photoSrc === '' && (
+          <View
+            className="check__icon-act"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUploadPhoto();
+            }}
+          >
+            <Icon name="camera" size={14} />
+          </View>
+        )}
         {!readonly && (
           <Text
             className="check__rename"
             onClick={(e) => {
-              // 阻止冒泡，避免点「改名」时顺带把这一项勾上
               e.stopPropagation();
               setDraft(item.title);
-              setEditing(editing ? false : true);
+              setEditing((v) => !v);
             }}
           >
-            改名
+            {editing ? '收起' : '编辑'}
           </Text>
-        )}
-        {!readonly && (
-          <View
-            className="icon-btn icon-btn--danger"
-            onClick={(e) => {
-              // 阻止冒泡，避免误触发整行勾选
-              e.stopPropagation();
-              onDelete();
-            }}
-          >
-            <Icon name="close" size={13} />
-          </View>
         )}
       </View>
       {editing && !readonly ? (
-        <View className="add-row check-rename">
-          <Input
-            className="add-row__input check-rename__input"
-            value={draft}
-            maxlength={64}
-            onInput={(e) => setDraft(e.detail.value)}
-            placeholder="物品名称"
-          />
-          <View
-            className={saving ? 'add-row__btn add-row__btn--off' : 'add-row__btn'}
-            onClick={saving ? undefined : () => void save()}
-          >
-            <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
-              {saving ? '…' : '保存'}
+        <View className="check-editor">
+          <View className="add-row" style={{ padding: 0 }}>
+            <Input
+              className="add-row__input check-rename__input"
+              value={draft}
+              maxlength={64}
+              onInput={(e) => setDraft(e.detail.value)}
+              placeholder="物品名称"
+            />
+            <View
+              className={saving ? 'add-row__btn add-row__btn--off' : 'add-row__btn'}
+              onClick={saving ? undefined : () => void save()}
+            >
+              <Text style={{ color: '#fff', fontSize: 13, fontWeight: 550 }}>
+                {saving ? '…' : '保存'}
+              </Text>
+            </View>
+          </View>
+          <View className="check-editor__actions">
+            <Text className="cl-link" onClick={onUploadPhoto}>
+              {photoSrc !== '' ? '换照片' : '传照片'}
+            </Text>
+            {photoSrc !== '' && (
+              <Text className="cl-link" onClick={onRemovePhoto}>
+                移除照片
+              </Text>
+            )}
+            <Text
+              className="cl-link cl-link--danger"
+              style={{ marginLeft: 'auto' }}
+              onClick={onDelete}
+            >
+              删除这项
             </Text>
           </View>
-          <Text
-            className="check__rename"
-            onClick={() => {
-              setEditing(false);
-              setDraft(item.title);
-            }}
-          >
-            取消
-          </Text>
         </View>
       ) : null}
     </>

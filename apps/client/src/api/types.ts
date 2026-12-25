@@ -155,6 +155,12 @@ export interface Destination {
   note?: string;
 }
 
+/** 行程同行人轻量摘要（用于列表层日期冲突检测，仅含公开标识与昵称） */
+export interface TripParticipantBrief {
+  userId: string | null;
+  displayName: string;
+}
+
 /** 出行 */
 export interface Trip {
   id: string;
@@ -173,6 +179,8 @@ export interface Trip {
    *    列表曾误用家庭人数显示「4 人同行」。缺省表示老后端没给，界面不显示（不编数据）。
    */
   memberCount?: number;
+  /** 本趟同行成员摘要（缺省表示老后端未返回，前端会按需回退查详情） */
+  participants?: TripParticipantBrief[];
   /**
    * 出行预算（最小货币单位整数字符串，如 CNY 的「分」）。
    * 2026-10-27 需求③：花销页要能记录预算。
@@ -366,6 +374,8 @@ export interface ChecklistItem {
   quantity?: number;
   /** 由哪套长期清单引用而来（templateId；手工加的个性化物品为空） */
   templateId?: string;
+  /** 引用来源的长期清单名称（后端按 templateId 反查，用于行程里按清单分组展示） */
+  templateName?: string;
   /**
    * 清单分类（2026-10-27 需求③）：
    *   TODO = 要做的事（订门票、办签证、给猫找寄养）
@@ -379,6 +389,8 @@ export interface ChecklistItem {
    * 引用长期清单时由模板带过来；手工新增时可选。缺省 = 未分组。
    */
   category?: string;
+  /** 物品照片 URL（可选） */
+  photoUrl?: string;
 }
 
 /**
@@ -395,6 +407,8 @@ export interface ChecklistTemplateItem {
    * 缺省 = 未分类（存量条目都没有这个字段）。
    */
   category?: string;
+  /** 物品照片 URL（可选） */
+  photoUrl?: string;
 }
 
 /**
@@ -645,10 +659,11 @@ export interface PresignUploadResult {
 
 /**
  * 上传用途（presign/confirm 的可选声明）。
- * · MEDIA —— 家庭照片/安排图片（默认）
+ * · MEDIA  —— 家庭照片/安排图片（默认）
  * · AVATAR —— 用户头像（fileKey 走用户维度前缀；老后端忽略未知键，退回 MEDIA 路径）
+ * · ITEM   —— 物品清单照片（走 i/<userId>/，不进入家庭相册与照片回忆墙）
  */
-export type UploadPurpose = 'MEDIA' | 'AVATAR';
+export type UploadPurpose = 'MEDIA' | 'AVATAR' | 'ITEM';
 
 /** 登记媒体资产入参（POST /media/confirm） */
 export interface ConfirmMediaAssetInput {

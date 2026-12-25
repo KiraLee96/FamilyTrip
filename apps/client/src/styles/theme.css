@@ -1277,12 +1277,241 @@ p {
   padding: 2px 7px;
 }
 
-/* 行内「改名」（issue #32）：小字，不抢勾选与删除 */
+/* 行内「编辑」：小字，不抢勾选 */
 .check__rename {
   flex: 0 0 auto;
-  padding: 2px 4px;
-  font-size: 11px;
+  padding: 2px 6px;
+  font-size: 11.5px;
   color: var(--primary);
+}
+
+.check__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.check__qty {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.check__thumb {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+}
+
+.check__icon-act {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+  background: var(--card-sunk);
+}
+
+/* 行内编辑展开区 */
+.check-editor {
+  padding: 8px 14px 10px;
+  background: var(--card-sunk);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check-editor__actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 2px;
+}
+
+/* 行程清单：顶部两段切换 */
+.cl-seg {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card-sunk);
+}
+
+.cl-seg__item {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  color: var(--text-2);
+}
+
+.cl-seg__item--on {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.cl-seg__label {
+  font-size: 13.5px;
+}
+
+.cl-seg__num {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.cl-seg__item--on .cl-seg__num {
+  color: var(--primary);
+}
+
+/* 行程清单：精简工具栏 */
+.cl-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.cl-toolbar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--primary);
+}
+
+.cl-toolbar__btn--on {
+  opacity: 0.85;
+}
+
+.cl-toolbar__btn--ghost {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* 行程清单：按需展开的添加卡片 */
+.cl-add-card {
+  margin-bottom: 10px;
+  padding: 12px;
+}
+
+.cl-add-card__opts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.cl-add-card__photo {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cl-add-card__photo-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* 行程清单：按引用清单分卡片展示 */
+.cl-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.cl-section {
+  overflow: hidden;
+}
+
+.cl-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.cl-section__title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cl-section__title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.cl-section__tag {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--text-3);
+  background: var(--card-sunk);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.cl-section__right {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cl-section__count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.cl-section__badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ok);
+  background: rgba(34, 197, 94, 0.12);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.cl-section__body {
+  border-top: 1px solid var(--line);
 }
 
 /* 分组标题（issue #32）：与长期清单的 cl-group 同口径，但行内边距对齐 check 行 */
@@ -4465,4 +4694,21 @@ p {
   padding: 0 8px;
   font-size: 11px;
   border-radius: 7px;
+}
+
+/* 行程日期冲突温和提醒（用例 C-06 / C-07）：琥珀色暖提示，不阻断操作 */
+.conflict-hint {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: #fef6e7;
+  border: 1px solid #f0d7a8;
+  color: #8a5600;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.conflict-hint--inline {
+  margin-top: 10px;
 }

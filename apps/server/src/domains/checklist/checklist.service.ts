@@ -74,6 +74,8 @@ export interface TemplateItem {
    * 2026-10-27 反馈：清单条目要按类型归类。缺省 = 未分类（存量条目都没有）。
    */
   category?: string;
+  /** 物品照片 URL（可选） */
+  photoUrl?: string;
 }
 
 /**
@@ -131,10 +133,13 @@ export function parseTemplateItems(raw: unknown): TemplateItem[] {
     // 类型：只接受非空字符串，其它形态丢弃（不让脏数据把分组做出「undefined」列）
     const rawCat = row['category'];
     const category = typeof rawCat === 'string' ? rawCat.trim().slice(0, 16) : '';
+    const rawPhoto = row['photoUrl'];
+    const photoUrl = typeof rawPhoto === 'string' ? rawPhoto.trim().slice(0, 512) : '';
     out.push({
       name: name.slice(0, 64),
       quantity: Number.isInteger(qty) && qty >= 1 && qty <= 9999 ? qty : 1,
       ...(category !== '' ? { category } : {}),
+      ...(photoUrl !== '' ? { photoUrl } : {}),
     });
   }
   return out;
@@ -161,6 +166,8 @@ export class ChecklistService {
       kind?: 'TODO' | 'PACK';
       /** 物品分组（issue #32）；不传 = 未分组 */
       category?: string;
+      /** 物品照片 URL（可选） */
+      photoUrl?: string;
       ownerId?: bigint;
       templateId?: bigint;
     },
@@ -189,6 +196,7 @@ export class ChecklistService {
         scope: input.scope,
         kind: input.kind ?? 'PACK',
         category: input.category ?? null,
+        photoUrl: input.photoUrl ?? null,
         ownerId,
         createdBy: userId,
         name: input.name,
@@ -280,7 +288,28 @@ export class ChecklistService {
     // 清单页一次展示全部物品；只有调用方显式分页时才截取一页。
     const slice = showAll ? sorted : sorted.slice(page.skip, page.skip + page.take);
 
-    const items = slice.map((r) => this.withChecklistAliases(serializeRow(r, ITEM_BIGINT_FIELDS)));
+    // 批量查出涉及的长期清单名称（含已软删模板，确保引用后的清单名不会消失）
+    const templateIds = new Set<bigint>();
+    for (const r of slice) {
+      if (typeof r['templateId'] === 'bigint') templateIds.add(r['templateId']);
+    }
+    const templateNameMap = new Map<string, string>();
+    if (templateIds.size > 0) {
+      const tpls = await this.o.ctx.read.findMany('checklistTemplate', {});
+      for (const tpl of tpls) {
+        const tid = tpl['id'];
+        if (typeof tid === 'bigint' && templateIds.has(tid) && typeof tpl['name'] === 'string') {
+          templateNameMap.set(tid.toString(), tpl['name']);
+        }
+      }
+    }
+
+    const items = slice.map((r) => {
+      const serialized = this.withChecklistAliases(serializeRow(r, ITEM_BIGINT_FIELDS));
+      const tid = typeof serialized['templateId'] === 'string' ? serialized['templateId'] : '';
+      const templateName = tid !== '' ? templateNameMap.get(tid) : undefined;
+      return templateName !== undefined ? { ...serialized, templateName } : serialized;
+    });
 
     // D5：折叠占位（每人最多 1 条，无任何私有字段）
     // 先把 owner 的公开昵称查出来（buildLockedPlaceholders 是同步函数）
@@ -429,6 +458,8 @@ export class ChecklistService {
       name?: string;
       quantity?: number;
       sort?: number;
+      category?: string | null;
+      photoUrl?: string | null;
     },
   ): Promise<Record<string, unknown>> {
     return this.o.ctx.tx(async (tx) => {
@@ -441,6 +472,8 @@ export class ChecklistService {
       if (patch.name !== undefined) data['name'] = patch.name;
       if (patch.quantity !== undefined) data['quantity'] = patch.quantity;
       if (patch.sort !== undefined) data['sort'] = patch.sort;
+      if (patch.category !== undefined) data['category'] = patch.category;
+      if (patch.photoUrl !== undefined) data['photoUrl'] = patch.photoUrl;
 
       const affected = await tx.db.update(
         'tripChecklistItem',
@@ -747,6 +780,9 @@ export class ChecklistService {
           const existCat = typeof exist['category'] === 'string' ? exist['category'] : null;
           const nextCat = it.category ?? null;
           if (existCat !== nextCat) data['category'] = nextCat;
+          const existPhoto = typeof exist['photoUrl'] === 'string' ? exist['photoUrl'] : null;
+          const nextPhoto = it.photoUrl ?? null;
+          if (existPhoto !== nextPhoto) data['photoUrl'] = nextPhoto;
           if (Object.keys(data).length > 0) {
             const id = exist['id'];
             if (typeof id !== 'bigint') continue;
@@ -775,6 +811,7 @@ export class ChecklistService {
           name: it.name,
           quantity: qty,
           category: it.category ?? null,
+          photoUrl: it.photoUrl ?? null,
           checked: false,
           checkedBy: null,
           checkedAt: null,
@@ -880,6 +917,7 @@ export class ChecklistService {
           // 分组随引用带过来（issue #32）：否则行程里只看到一串平铺物品，
           // 「引用他人清单后分组结构保持不变」就不成立。
           category: it.category ?? null,
+          photoUrl: it.photoUrl ?? null,
           checked: false,
           checkedBy: null,
           checkedAt: null,

@@ -35,7 +35,7 @@ export const createMediaAssetSchema = z.object({
    *    老客户端上传头像时被误判成「purpose 与上传位不一致」而 422。
    *    只有显式传了且与 pending 冲突，才拒绝（防客户端伪造用途）。
    */
-  purpose: z.enum(['MEDIA', 'AVATAR']).optional(),
+  purpose: z.enum(['MEDIA', 'AVATAR', 'ITEM']).optional(),
   /** 对象存储 key（客户端直传得到） */
   fileKey: z.string().min(1).max(512),
   mimeType: z.string().min(3).max(128),
@@ -107,7 +107,7 @@ export const presignUploadSchema = z
      * 按用途过滤都无法区分。现在：`MEDIA` → `f/<familyId>/`，`AVATAR` → `a/<userId>/`。
      * 缺省 MEDIA —— 老客户端不传也走原路径（纯加法）。
      */
-    purpose: z.enum(['MEDIA', 'AVATAR']).default('MEDIA'),
+    purpose: z.enum(['MEDIA', 'AVATAR', 'ITEM']).default('MEDIA'),
     fileName: z.string().min(1).max(256),
     mimeType: z.string().min(3).max(128),
     byteSize: z
@@ -124,12 +124,12 @@ export const presignUploadSchema = z
         message: '家庭照片（purpose=MEDIA）必须提供 familyId',
       });
     }
-    // 头像不属于任何行程：带上 tripId 说明客户端传错了，静默忽略会留下脏归属
-    if (v.purpose === 'AVATAR' && v.tripId !== undefined) {
+    // 头像与物品照片不属于任何行程相册：带上 tripId 说明客户端传错了
+    if ((v.purpose === 'AVATAR' || v.purpose === 'ITEM') && v.tripId !== undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['tripId'],
-        message: '头像（purpose=AVATAR）不支持 tripId',
+        message: `${v.purpose === 'AVATAR' ? '头像' : '物品照片'}（purpose=${v.purpose}）不支持 tripId`,
       });
     }
   });

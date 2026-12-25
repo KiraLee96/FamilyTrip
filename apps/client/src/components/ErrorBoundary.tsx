@@ -40,8 +40,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    // 不改用 Toast：渲染期异常需要保留现场，Console 里带组件栈才好定位
-    console.error('[ErrorBoundary] 页面渲染出错：', error, info.componentStack);
+    // 同时输出纯文本 message，避免小程序自动化/真机把 Error 对象折叠成 {}
+    console.error(
+      `[ErrorBoundary] 页面渲染出错：${error?.message ?? String(error)}`,
+      error?.stack ?? '',
+      info.componentStack,
+    );
   }
 
   /** 重置边界：子树会重新挂载，页面内的 useAsync 会重新发请求 */

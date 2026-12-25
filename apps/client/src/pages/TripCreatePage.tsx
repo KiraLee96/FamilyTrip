@@ -26,7 +26,7 @@ import Taro from '@tarojs/taro';
 
 import { api } from '../api/index';
 import { ensureFamily } from '../api/family';
-import type { Destination, FamilyDetail, TripInvite } from '../api/types';
+import type { Destination, FamilyDetail, TripInvite, TripParticipantBrief } from '../api/types';
 import { DateRangeSheet } from '../components/Calendar';
 import { Icon } from '../components/Icon';
 import { ErrorBox, Loading } from '../components/Loading';
@@ -36,9 +36,15 @@ import { NoFamilyHint } from '../components/shared';
 import { navigate, useRouteParams } from '../nav';
 import { useAsync, type AsyncState } from '../hooks/useAsync';
 import { useSession } from '../hooks/useSession';
+import { useTripMembersMap } from '../hooks/useTripMembersMap';
 import { rangeText } from '../utils/calendar';
 import { copyText } from '../utils/clipboard';
 import { defaultChecklistFor, inviteUnavailableHint } from '../utils/constants';
+import {
+  findTripConflicts,
+  findTripsNeedingMembers,
+  formatConflictHint,
+} from '../utils/tripConflict';
 
 export function TripCreatePage() {
   const me = useSession();
@@ -58,6 +64,10 @@ export function TripCreatePage() {
       [familyId],
     ),
     [familyId],
+  );
+  const tripsQ = useAsync(
+    useCallback(() => api.listTrips(), []),
+    [],
   );
 
   const members = familyQ.data?.members ?? [];
@@ -86,6 +96,41 @@ export function TripCreatePage() {
   const [regionOpen, setRegionOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  // 日期冲突温和提醒（用例 C-06 / C-07）：仅检查未结束行程，且成员重叠才提示
+  const candidateParticipants = useMemo<TripParticipantBrief[]>(() => {
+    const list: TripParticipantBrief[] = [];
+    if (me) {
+      const meMember = members.find((m) => m.userId === me.id);
+      list.push({
+        userId: me.id,
+        displayName: meMember?.displayName || me.nickname || '我',
+      });
+    }
+    for (const m of members) {
+      if (m.userId === me?.id) continue;
+      if (!selectedIds.has(m.id)) continue;
+      list.push({ userId: m.userId, displayName: m.displayName });
+    }
+    return list;
+  }, [me, members, selectedIds]);
+
+  const existingTrips = useMemo(() => tripsQ.data ?? [], [tripsQ.data]);
+  const needMemberIds = useMemo(
+    () => findTripsNeedingMembers({ startDate, endDate }, existingTrips),
+    [startDate, endDate, existingTrips],
+  );
+  const tripMembersMap = useTripMembersMap(needMemberIds);
+  const conflicts = useMemo(
+    () =>
+      findTripConflicts(
+        { startDate, endDate, participants: candidateParticipants },
+        existingTrips,
+        tripMembersMap,
+      ),
+    [startDate, endDate, candidateParticipants, existingTrips, tripMembersMap],
+  );
+  const conflictHint = useMemo(() => formatConflictHint(conflicts), [conflicts]);
 
   // 创建成功 → 进入邀请步骤（邀请码查询 + 重置）
   const [created, setCreated] = useState<{ tripId: string; title: string } | null>(null);
@@ -294,6 +339,7 @@ export function TripCreatePage() {
             </Text>
             <Icon name="chevron-right" size={16} className="rotate-90 muted" />
           </View>
+          {conflictHint ? <Text className="conflict-hint">{conflictHint}</Text> : null}
         </View>
 
         <View className="field">

@@ -71,8 +71,8 @@ export class MediaService {
       familyId?: bigint;
       /** D-2026-10-22-01 §2.3：带 tripId 时先做行程写入门判定 */
       tripId?: bigint;
-      /** D-2026-10-26-04 §7：用途分流（MEDIA / AVATAR），缺省 MEDIA */
-      purpose?: 'MEDIA' | 'AVATAR';
+      /** D-2026-10-26-04 §7：用途分流（MEDIA / AVATAR / ITEM），缺省 MEDIA */
+      purpose?: 'MEDIA' | 'AVATAR' | 'ITEM';
       fileName: string;
       mimeType: string;
       byteSize: string;
@@ -88,11 +88,13 @@ export class MediaService {
     const purpose = input.purpose ?? 'MEDIA';
     let familyId: bigint | null = null;
 
-    if (purpose === 'AVATAR') {
-      // 头像 = 用户资产：只校验账号本身。旧版这里无条件 `assertFamilyMember`，
-      // 导致「一个家庭都没加入的用户传不了头像」（docs/媒体存储接入.md 已知限制 #2）。
+    if (purpose === 'AVATAR' || purpose === 'ITEM') {
+      // 头像 / 物品照片 = 用户资产：只校验账号本身，不落入家庭相册与回忆墙
       if (input.tripId !== undefined) {
-        throw new AppError(ErrorCode.VALIDATION_FAILED, '头像不支持行程归属');
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          purpose === 'AVATAR' ? '头像不支持行程归属' : '物品照片不支持行程归属',
+        );
       }
       await this.assertActiveUser(this.o.ctx, userId);
     } else {
@@ -116,7 +118,12 @@ export class MediaService {
     // D-2026-10-26-04 §7：头像走 `a/<userId>/`，家庭照片走 `f/<familyId>/`，两种用途不再共池
     // ⚠️ 用 familyId 判空前缀，而不是再判一次 purpose：两者是同一事实的两种表达，
     //    重复判定会在将来加第三种用途时出现「purpose 说 B、前缀还是 A」的漂移。
-    const prefix = familyId !== null ? `f/${familyId.toString()}` : `a/${userId.toString()}`;
+    const prefix =
+      familyId !== null
+        ? `f/${familyId.toString()}`
+        : purpose === 'ITEM'
+          ? `i/${userId.toString()}`
+          : `a/${userId.toString()}`;
     const ext = safeExt(input.fileName);
     const fileKey = `${prefix}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`;
 
@@ -158,7 +165,7 @@ export class MediaService {
       familyId?: bigint;
       tripId?: bigint;
       /** 显式用途；缺省以 `file_pending.purpose` 为准，仅用于冲突检测 */
-      purpose?: 'MEDIA' | 'AVATAR';
+      purpose?: 'MEDIA' | 'AVATAR' | 'ITEM';
       fileKey: string;
       mimeType: string;
       byteSize: string;
@@ -204,10 +211,13 @@ export class MediaService {
       // 🔴 只有 media 域放宽：itinerary / checklist / expense / booking 一律维持 403。
       let archived = false;
 
-      if (pendingPurpose === 'AVATAR') {
-        // 头像：只认账号本身 + pending 归属（上面已校验 ownerId === userId）
+      if (pendingPurpose === 'AVATAR' || pendingPurpose === 'ITEM') {
+        // 头像 / 物品照片：只认账号本身 + pending 归属（上面已校验 ownerId === userId）
         if (input.tripId !== undefined) {
-          throw new AppError(ErrorCode.VALIDATION_FAILED, '头像不支持行程归属');
+          throw new AppError(
+            ErrorCode.VALIDATION_FAILED,
+            pendingPurpose === 'AVATAR' ? '头像不支持行程归属' : '物品照片不支持行程归属',
+          );
         }
         await this.assertActiveUser(tx, userId);
       } else {
@@ -373,7 +383,10 @@ export class MediaService {
     // 🔴 头像池不得进家庭相册：新资产的 `familyId` 已是 null（天然被上面过滤），
     //    但**改造前**上传的头像仍带 `familyId` 且 `fileKey` 为 `a/<userId>/...`，
     //    只靠 familyId 判空会把历史头像继续露在家庭相册里。故按前缀再挡一层。
-    rows = rows.filter((r) => !(stringCell(r, 'fileKey') ?? '').startsWith('a/'));
+    rows = rows.filter((r) => {
+      const key = stringCell(r, 'fileKey') ?? '';
+      return !key.startsWith('a/') && !key.startsWith('i/');
+    });
     if (q.familyId !== undefined) rows = rows.filter((r) => r['familyId'] === q.familyId);
     if (q.tripId !== undefined) {
       // D-2026-10-15-01（P1）：行程软删后，其名下资产行**不级联软删**
@@ -669,8 +682,9 @@ export class MediaService {
       // 用 stringCell 而不是 String(...)：行值是 unknown，String() 遇对象会产出
       // '[object Object]'（no-base-to-string），那会让过滤条件静默变成 false。
       if (!(stringCell(r, 'mimeType') ?? '').startsWith('image/')) return false;
-      // 排除头像池
-      if ((stringCell(r, 'fileKey') ?? '').startsWith('a/')) return false;
+      // 排除头像池与物品照片池
+      const key = stringCell(r, 'fileKey') ?? '';
+      if (key.startsWith('a/') || key.startsWith('i/')) return false;
       return true;
     });
 

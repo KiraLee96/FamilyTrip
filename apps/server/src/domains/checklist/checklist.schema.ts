@@ -15,6 +15,8 @@ const idInput = z
   .transform((v) => String(v))
   .refine((s) => /^\d+$/.test(s), { message: 'ID 必须为正整数字符串' });
 
+const photoUrlInput = z.string().trim().min(1).max(512);
+
 export const createChecklistItemSchema = z.object({
   tripId: idInput,
   familyId: idInput,
@@ -36,6 +38,8 @@ export const createChecklistItemSchema = z.object({
    * `items_json[].category` 一致（16）。不传 = 未分组。
    */
   category: z.string().trim().min(1).max(16).optional(),
+  /** 物品照片 URL（可选） */
+  photoUrl: photoUrlInput.optional(),
   /** PERSONAL 时可省略，服务端取当前登录用户；归属由 token 推导 */
   ownerId: idInput.optional(),
   /** 从模板生成（可选） */
@@ -64,6 +68,8 @@ export const updateChecklistItemSchema = z
     name: z.string().min(1).max(64).optional(),
     quantity: z.coerce.number().int().min(1).max(9999).optional(),
     sort: z.coerce.number().int().optional(),
+    category: z.string().trim().min(1).max(16).nullable().optional(),
+    photoUrl: photoUrlInput.nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 1, { message: '没有需要更新的字段' });
 
@@ -119,6 +125,7 @@ export const createTemplateSchema = z.object({
          * 不锁枚举：家庭自建分类（如「露营」）不该被后端拒；宽度对齐 item.category。
          */
         category: z.string().trim().min(1).max(16).optional(),
+        photoUrl: photoUrlInput.optional(),
       }),
     )
     .default([]),
@@ -147,6 +154,8 @@ export const updateTemplateSchema = z
           quantity: z.coerce.number().int().min(1).max(9999).default(1),
           /** 条目类型；不传 = 未分类（前端按「未分类」分组） */
           category: z.string().trim().min(1).max(16).optional(),
+          /** 物品照片 URL（可选） */
+          photoUrl: photoUrlInput.optional(),
         }),
       )
       .optional(),

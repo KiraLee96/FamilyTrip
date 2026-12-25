@@ -332,6 +332,17 @@ function toTrip(raw: Record<string, unknown>): Trip {
     ...(raw['memberCount'] !== undefined && raw['memberCount'] !== null
       ? { memberCount: asNumber(raw['memberCount']) }
       : {}),
+    // 同行成员轻量摘要：用于日期冲突检测；老后端未返回时保持 undefined 以便按需补全
+    ...(Array.isArray(raw['participants'])
+      ? {
+          participants: (raw['participants'] as unknown[])
+            .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null)
+            .map((p) => ({
+              userId: optString(p['userId']) ?? null,
+              displayName: asString(p['displayName']),
+            })),
+        }
+      : {}),
     // 出行预算（2026-10-27 需求③）：BigInt 列序列化成字符串，null 表示未设预算
     ...(raw['budgetMinor'] !== undefined && raw['budgetMinor'] !== null
       ? { budgetMinor: asString(raw['budgetMinor']) }
@@ -512,10 +523,15 @@ function toChecklistItem(raw: Record<string, unknown>): ChecklistItem {
     ...(optString(raw['templateId']) !== undefined
       ? { templateId: optString(raw['templateId']) }
       : {}),
+    ...(optString(raw['templateName']) !== undefined
+      ? { templateName: optString(raw['templateName']) }
+      : {}),
     // 清单分类（2026-10-27 需求③）：老后端不带 kind → 按 PACK（历史清单都是打包物品）
     kind: raw['kind'] === 'TODO' ? 'TODO' : 'PACK',
     // 物品分组（issue #32）：老后端不带 category → 不投影，界面归到「未分类」
     ...(optString(raw['category']) !== undefined ? { category: optString(raw['category']) } : {}),
+    // 物品照片（可选）
+    ...(optString(raw['photoUrl']) !== undefined ? { photoUrl: optString(raw['photoUrl']) } : {}),
   };
 }
 
@@ -566,10 +582,12 @@ function parseTemplateItems(src: unknown): ChecklistTemplateItem[] {
     const q = asNumber(row['quantity']);
     // 类型（2026-10-27）：存量条目没有这个字段 → 不投影，界面归到「未分类」
     const category = asString(row['category']).trim();
+    const photoUrl = asString(row['photoUrl']).trim();
     out.push({
       name,
       quantity: q >= 1 ? q : 1,
       ...(category !== '' ? { category } : {}),
+      ...(photoUrl !== '' ? { photoUrl } : {}),
     });
   }
   return out;

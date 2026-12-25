@@ -32,6 +32,12 @@ export interface UploadedAvatar {
   localPath: string;
 }
 
+/** 物品照片上传结果 */
+export interface UploadedItemPhoto {
+  photoUrl: string;
+  localPath: string;
+}
+
 /**
  * 从本地临时路径推断 MIME。
  * Taro 在部分端（尤其 H5 / 微信头像选择器）的 tempFiles 不带 type，
@@ -195,7 +201,7 @@ async function directUpload(
 async function uploadOne(
   file: { path: string; size?: number },
   tripId?: string,
-  purpose?: 'MEDIA' | 'AVATAR',
+  purpose?: 'MEDIA' | 'AVATAR' | 'ITEM',
 ): Promise<UploadedPhoto> {
   const fileName = file.path.split('/').pop() ?? 'photo.jpg';
   const mimeType = mimeTypeOfPath(file.path);
@@ -344,6 +350,34 @@ export async function pickAndUploadAvatar(): Promise<UploadedAvatar> {
   const file = (choosen.tempFiles ?? [])[0];
   if (file === undefined) throw new Error('未选择图片');
   return uploadAvatarImage(file.path, file.size);
+}
+
+/**
+ * 选一张物品照片并上传（行程清单 / 长期清单共用）。
+ * 使用 purpose='ITEM'，走独立用户前缀 i/<userId>/，不会混进旅行回忆墙与家庭相册。
+ */
+export async function pickAndUploadItemPhoto(): Promise<UploadedItemPhoto | null> {
+  const isWeb = Taro.getEnv() === Taro.ENV_TYPE.WEB;
+  let choosen: Taro.chooseImage.SuccessCallbackResult;
+  try {
+    choosen = await Taro.chooseImage({
+      count: 1,
+      sizeType: ['compressed'],
+      sourceType: isWeb ? ['album'] : ['album', 'camera'],
+    });
+  } catch (e: unknown) {
+    // 用户主动取消选图不算异常，静默返回 null
+    if (classifyDirectUploadFailure(uploadFailureText(e)) === 'cancel') return null;
+    throw e;
+  }
+  const file = (choosen.tempFiles ?? [])[0];
+  if (file === undefined) return null;
+  const { asset, localPath } = await uploadOne(file, undefined, 'ITEM');
+  const url = typeof asset.url === 'string' ? asset.url : '';
+  if (DATA_SOURCE === 'http' && url === '') {
+    throw new Error('照片上传未完成：服务端未返回可用的图片地址，请稍后重试');
+  }
+  return { photoUrl: url !== '' ? url : localPath, localPath };
 }
 
 /**

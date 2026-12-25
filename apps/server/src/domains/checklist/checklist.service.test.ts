@@ -206,4 +206,75 @@ describe('issue #32 · 引用长期清单保留分组', () => {
     });
     expect(finishedRows.find((row) => row['name'] === '身份证')?.['category']).toBe('证件');
   });
+
+  it('list 返回引用项的 templateName（模板被软删后仍保留原清单名）', async () => {
+    const { service, driver } = await harness();
+    await seedTemplate(driver);
+    await service.applyTemplate(USER, { templateId: TEMPLATE, tripId: TRIP, familyId: FAMILY });
+
+    const beforeDel = await service.list(USER, { tripId: TRIP });
+    expect(beforeDel.items.length).toBeGreaterThan(0);
+    expect((beforeDel.items[0] as Record<string, unknown>)['templateName']).toBe('家庭出行常用');
+
+    await service.removeTemplate(USER, TEMPLATE);
+    const afterDel = await service.list(USER, { tripId: TRIP });
+    expect((afterDel.items[0] as Record<string, unknown>)['templateName']).toBe('家庭出行常用');
+  });
+
+  it('清单项支持 photoUrl 的创建、修改与清除，且模板照片随引用与同步生效', async () => {
+    const { service, driver } = await harness();
+    await seedTemplate(driver);
+    const created = await service.createItem(USER, {
+      tripId: TRIP,
+      familyId: FAMILY,
+      name: '防晒霜',
+      quantity: 1,
+      sort: 0,
+      scope: 'SHARED',
+      kind: 'PACK',
+      category: '洗护',
+      photoUrl: 'https://cdn.example.com/i/1/sunscreen.jpg',
+    });
+    expect(created['photoUrl']).toBe('https://cdn.example.com/i/1/sunscreen.jpg');
+
+    const updated = await service.updateItem(USER, BigInt(String(created['id'])), {
+      version: Number(created['version']),
+      photoUrl: null,
+    });
+    expect(updated['photoUrl']).toBeNull();
+
+    // 模板带 photoUrl → applyTemplate 复制 → updateTemplate 改照片同步到未成行行程
+    await service.updateTemplate(USER, TEMPLATE, {
+      version: 0,
+      items: [
+        {
+          name: '身份证',
+          quantity: 1,
+          category: '证件',
+          photoUrl: 'https://cdn.example.com/i/1/id-card.jpg',
+        },
+      ],
+    });
+    await service.applyTemplate(USER, { templateId: TEMPLATE, tripId: TRIP, familyId: FAMILY });
+    let rows = await driver.findMany('tripChecklistItem', {
+      where: { tripId: TRIP, templateId: TEMPLATE },
+    });
+    expect(rows[0]?.['photoUrl']).toBe('https://cdn.example.com/i/1/id-card.jpg');
+
+    await service.updateTemplate(USER, TEMPLATE, {
+      version: 1,
+      items: [
+        {
+          name: '身份证',
+          quantity: 1,
+          category: '证件',
+          photoUrl: 'https://cdn.example.com/i/1/id-card-v2.jpg',
+        },
+      ],
+    });
+    rows = await driver.findMany('tripChecklistItem', {
+      where: { tripId: TRIP, templateId: TEMPLATE },
+    });
+    expect(rows[0]?.['photoUrl']).toBe('https://cdn.example.com/i/1/id-card-v2.jpg');
+  });
 });

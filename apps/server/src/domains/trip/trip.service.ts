@@ -245,6 +245,17 @@ export class TripService {
         // P1-1（D-2026-10-26-02）：同行人数 = trip_member 存活行数。
         // 曾经的「家庭人数」口径是错的（家庭 4 人、本趟只去 3 人时数字不对）。
         memberCount: tripMembers.length,
+        // 同行成员轻量摘要（仅公开昵称与 userId，供前端做日期冲突检测，零额外查询）
+        participants: tripMembers.map((m) => {
+          const uid = m['userId'];
+          return {
+            userId:
+              typeof uid === 'bigint' || typeof uid === 'number' || typeof uid === 'string'
+                ? String(uid)
+                : null,
+            displayName: typeof m['displayName'] === 'string' ? m['displayName'] : '',
+          };
+        }),
         myRole: mine?.['role'] ?? null,
         myAccessLevel: mine?.['accessLevel'] ?? null,
       };

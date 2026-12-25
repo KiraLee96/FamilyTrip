@@ -9,7 +9,14 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { groupChecklistItems, UNCATEGORIZED } from '../checklistGroup';
+import {
+  CUSTOM_PACK_SECTION_KEY,
+  CUSTOM_PACK_SECTION_TITLE,
+  FALLBACK_TEMPLATE_TITLE,
+  groupChecklistItems,
+  groupPackItemsByTemplate,
+  UNCATEGORIZED,
+} from '../checklistGroup';
 
 describe('groupChecklistItems · 清单分组', () => {
   it('预设分组按既定顺序排列，「未分类」垫底', () => {
@@ -52,5 +59,64 @@ describe('groupChecklistItems · 清单分组', () => {
     const snapshot = JSON.parse(JSON.stringify(input)) as typeof input;
     groupChecklistItems(input);
     expect(input).toEqual(snapshot);
+  });
+});
+
+describe('groupPackItemsByTemplate · 行程打包物品按来源清单分组', () => {
+  it('按 templateId 分成独立清单区块，手动添加项归入「本次额外携带」垫底，且保留内部分组', () => {
+    const sections = groupPackItemsByTemplate([
+      { title: '防晒霜', category: '洗护' },
+      {
+        title: '充电宝',
+        category: '电子',
+        templateId: 'tpl-1',
+        templateName: '家庭出行常用',
+        scope: 'SHARED',
+      },
+      {
+        title: '泳衣',
+        category: '衣物',
+        templateId: 'tpl-2',
+        templateName: '海边专项',
+        scope: 'PERSONAL',
+      },
+      {
+        title: '身份证',
+        category: '证件',
+        templateId: 'tpl-1',
+        templateName: '家庭出行常用',
+        scope: 'SHARED',
+      },
+    ]);
+
+    expect(sections.map((s) => s.title)).toEqual([
+      '家庭出行常用',
+      '海边专项',
+      CUSTOM_PACK_SECTION_TITLE,
+    ]);
+    expect(sections[0]!.source).toBe('TEMPLATE');
+    expect(sections[0]!.scope).toBe('SHARED');
+    expect(sections[0]!.hasGroups).toBe(true);
+    expect(sections[0]!.groups.map((g) => g.category)).toEqual(['证件', '电子']);
+
+    expect(sections[1]!.source).toBe('TEMPLATE');
+    expect(sections[1]!.scope).toBe('PERSONAL');
+
+    expect(sections[2]!.key).toBe(CUSTOM_PACK_SECTION_KEY);
+    expect(sections[2]!.source).toBe('CUSTOM');
+    expect(sections[2]!.items.map((i) => i.title)).toEqual(['防晒霜']);
+  });
+
+  it('老后端未返回 templateName 时支持 lookup 补名，否则回退默认标题', () => {
+    const sections = groupPackItemsByTemplate(
+      [
+        { title: '护照', templateId: 'tpl-a' },
+        { title: '水杯', templateId: 'tpl-b' },
+      ],
+      { 'tpl-a': '出国清单' },
+    );
+
+    expect(sections.map((s) => s.title)).toEqual(['出国清单', FALLBACK_TEMPLATE_TITLE]);
+    expect(sections[0]!.hasGroups).toBe(false);
   });
 });

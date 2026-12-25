@@ -1,0 +1,74 @@
+{
+  "generatedAt": "2026-12-25T08:55:19.746Z",
+  "durationMs": 52890,
+  "passed": true,
+  "bugCount": 0,
+  "optimizationCount": 1,
+  "pages": [
+    {
+      "path": "/pages/HomePage",
+      "label": "总览",
+      "loadMs": 330,
+      "wxmlLen": 11257,
+      "textLen": 222,
+      "screenshot": "",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/PlanPage",
+      "label": "规划",
+      "loadMs": 2568,
+      "wxmlLen": 8392,
+      "textLen": 262,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-165427\\plan.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/TripsPage",
+      "label": "行程",
+      "loadMs": 2162,
+      "wxmlLen": 4614,
+      "textLen": 163,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-165427\\trips.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/ItemsPage",
+      "label": "物品",
+      "loadMs": 2380,
+      "wxmlLen": 3519,
+      "textLen": 197,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-165427\\items.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    },
+    {
+      "path": "/pages/ProfilePage",
+      "label": "我的",
+      "loadMs": 2136,
+      "wxmlLen": 6566,
+      "textLen": 119,
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-165427\\profile.png",
+      "navError": "",
+      "consoleErrorCount": 0,
+      "exceptionCount": 0
+    }
+  ],
+  "issues": [
+    {
+      "type": "optimization",
+      "severity": "low",
+      "owner": "frontend",
+      "page": "/pages/PlanPage",
+      "summary": "「规划」页面切换耗时 2568ms（超过阈值 2500ms），建议排查渲染或首屏请求",
+      "screenshot": "qa\\reports\\weapp-smoke-20261225-165427\\plan.png"
+    }
+  ]
+}

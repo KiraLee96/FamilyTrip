@@ -434,6 +434,7 @@ function normalizeTemplateItems(items: ChecklistTemplateItem[]): ChecklistTempla
     name: it.name,
     quantity: Math.max(1, it.quantity ?? 1),
     ...(it.category !== undefined && it.category !== '' ? { category: it.category } : {}),
+    ...(it.photoUrl !== undefined && it.photoUrl !== '' ? { photoUrl: it.photoUrl } : {}),
   }));
 }
 
@@ -839,7 +840,15 @@ function withResolvedBlocks(item: ItineraryItem): ItineraryItem {
  *    列表显示错数字就是从这里来的。
  */
 function withMemberCount(t: Trip): Trip {
-  return { ...t, memberCount: state.tripMembers.filter((m) => m.tripId === t.id).length };
+  const members = state.tripMembers.filter((m) => m.tripId === t.id).map(withNickname);
+  return {
+    ...t,
+    memberCount: members.length,
+    participants: members.map((m) => ({
+      userId: m.userId,
+      displayName: m.displayName,
+    })),
+  };
 }
 
 export function createMockClient(): ApiClient {
@@ -1406,6 +1415,9 @@ export function createMockClient(): ApiClient {
         ...(input.category !== undefined && input.category !== ''
           ? { category: input.category }
           : {}),
+        ...(input.photoUrl !== undefined && input.photoUrl !== ''
+          ? { photoUrl: input.photoUrl }
+          : {}),
       };
       state.checklist.push(item);
       return respond(item);
@@ -1419,6 +1431,14 @@ export function createMockClient(): ApiClient {
       }
       if (input.name !== undefined) c.title = input.name;
       if (input.quantity !== undefined) c.quantity = input.quantity;
+      if (input.category !== undefined) {
+        if (input.category === null || input.category === '') delete c.category;
+        else c.category = input.category;
+      }
+      if (input.photoUrl !== undefined) {
+        if (input.photoUrl === null || input.photoUrl === '') delete c.photoUrl;
+        else c.photoUrl = input.photoUrl;
+      }
       c.version = (c.version ?? 0) + 1;
       return respond(c);
     },
@@ -1528,17 +1548,40 @@ export function createMockClient(): ApiClient {
             result.removed += 1;
           }
 
-          // ② 模板里有的：缺的补上
+          // ② 模板里有的：缺的补上，已有的同步数量/分类/照片
           for (const it of next) {
-            if (liveByName.has(it.name)) continue;
+            const exist = liveByName.get(it.name);
+            if (exist !== undefined) {
+              let changed = false;
+              if ((exist.quantity ?? 1) !== it.quantity) {
+                exist.quantity = it.quantity;
+                changed = true;
+              }
+              if ((exist.category ?? '') !== (it.category ?? '')) {
+                if (it.category !== undefined) exist.category = it.category;
+                else delete exist.category;
+                changed = true;
+              }
+              if ((exist.photoUrl ?? '') !== (it.photoUrl ?? '')) {
+                if (it.photoUrl !== undefined) exist.photoUrl = it.photoUrl;
+                else delete exist.photoUrl;
+                changed = true;
+              }
+              if (changed) result.updated += 1;
+              continue;
+            }
             state.checklist.push({
               id: nextId('checklist'),
               tripId,
               scope: tpl.scope,
               title: it.name,
               done: false,
+              quantity: it.quantity,
               version: 0,
               templateId: id,
+              templateName: tpl.name,
+              ...(it.category !== undefined ? { category: it.category } : {}),
+              ...(it.photoUrl !== undefined ? { photoUrl: it.photoUrl } : {}),
             });
             result.created += 1;
           }
@@ -1592,6 +1635,9 @@ export function createMockClient(): ApiClient {
           quantity: Math.max(1, it.quantity),
           version: 0,
           templateId: tpl.id,
+          templateName: tpl.name,
+          ...(it.category !== undefined ? { category: it.category } : {}),
+          ...(it.photoUrl !== undefined ? { photoUrl: it.photoUrl } : {}),
         });
       }
       const result: ApplyTemplateResult = {

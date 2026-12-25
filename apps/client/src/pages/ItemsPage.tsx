@@ -16,7 +16,8 @@ import { useCallback } from 'react';
 
 import { api } from '../api';
 import { ChecklistPanel } from '../components/ChecklistPanel';
-import { Loading } from '../components/Loading';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { useAsync } from '../hooks/useAsync';
 import { useShareCard } from '../hooks/useShareCard';
@@ -44,7 +45,11 @@ export function ItemsPage() {
 
   return (
     <PageLayout title="物品清单" sub="常备物品：家庭一半，我的一半">
-      <ChecklistPanel familyId={familyId} />
+      <ErrorBoundary
+        fallback={(retry) => <ErrorBox message="物品清单加载遇到异常，请重试" onRetry={retry} />}
+      >
+        <ChecklistPanel familyId={familyId} />
+      </ErrorBoundary>
     </PageLayout>
   );
 }

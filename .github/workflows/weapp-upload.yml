@@ -1,0 +1,116 @@
+name: 小程序自动上传体验版
+
+# 配合 superagent：手机在 GitHub App 用 Issue 模板派单 → superagent 提 PR →
+# PR 合并进 main 后，只要涉及小程序代码，就自动用 miniprogram-ci 上传体验版。
+# 使用 robot=2，与本机 AGENT_LOOP 上传（默认 robot=1）区分，避免覆盖或混淆。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/client/**'
+      - 'project.config.json'
+      - 'deploy/weapp-upload.cjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 自定义版本号（留空则自动用 package.json 版本 + 短 sha）
+        type: string
+        required: false
+        default: ''
+      desc:
+        description: 版本备注（留空则自动用最近一次提交说明）
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: weapp-upload-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: 构建并上传体验版（miniprogram-ci）
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检查上传私钥 Secret
+        env:
+          WEAPP_UPLOAD_KEY: ${{ secrets.WEAPP_UPLOAD_KEY }}
+        run: |
+          if [ -z "$WEAPP_UPLOAD_KEY" ]; then
+            echo "::error::缺少仓库 Secret: WEAPP_UPLOAD_KEY。请将 deploy/.secrets/private.wx3567e523d83206e4.key 的完整内容填入 Settings -> Secrets and variables -> Actions -> WEAPP_UPLOAD_KEY，并在微信公众平台关闭上传 IP 白名单。"
+            exit 1
+          fi
+
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.0.1
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 校验与单测（Client）
+        run: |
+          pnpm --filter @family-trip/client run typecheck
+          pnpm --filter @family-trip/client run test
+
+      - name: 写入临时上传私钥并构建上传
+        env:
+          WEAPP_UPLOAD_KEY: ${{ secrets.WEAPP_UPLOAD_KEY }}
+          WEAPP_ROBOT: '2'
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DESC: ${{ inputs.desc }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="${{ runner.temp }}/weapp-upload.key"
+          printf '%s\n' "$WEAPP_UPLOAD_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          args=(--build)
+          if [ -n "$INPUT_VERSION" ]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          if [ -n "$INPUT_DESC" ]; then
+            args+=(--desc "$INPUT_DESC")
+          fi
+
+          WEAPP_UPLOAD_KEY_PATH="$KEY_FILE" node deploy/weapp-upload.cjs "${args[@]}" > upload.out
+          result="$(tail -n 1 upload.out)"
+          echo "$result"
+
+          node -e '
+            const r = JSON.parse(process.argv[1]);
+            const fs = require("fs");
+            const summary = [
+              "## 小程序体验版上传结果",
+              "",
+              `- 状态: ${r.ok ? "成功" : "失败"} (${r.code})`,
+              `- AppID: \`${r.appid || "-"}\``,
+              `- 版本: \`${r.version || "-"}\``,
+              `- 机器人: \`robot ${r.robot || "-"}\``,
+              `- 备注: ${r.desc || "-"}`,
+              r.message ? `- 说明: ${r.message}` : "",
+            ].filter(Boolean).join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+            process.exit(r.ok === true ? 0 : 1);
+          ' "$result"
+
+      - name: 清理临时私钥
+        if: always()
+        run: rm -f "${{ runner.temp }}/weapp-upload.key"

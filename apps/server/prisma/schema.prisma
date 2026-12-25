@@ -487,6 +487,8 @@ model TripChecklistItem {
   /// `items_json[].category` 同口径；从模板引用时原样带过来，保证分组结构不变。
   /// NULL = 未分组（历史行、以及新增时没选分组的项）。
   category  String? @db.VarChar(16)
+  /// 2026-12-25：物品照片 URL（支持在行程清单和长期清单中为物品配图）
+  photoUrl  String? @map("photo_url") @db.VarChar(512)
   /// PERONAL 清单的归属人（SHARED 时为 NULL，A19/A23）
   ownerId   BigInt? @map("owner_id")
   createdBy BigInt @map("created_by")

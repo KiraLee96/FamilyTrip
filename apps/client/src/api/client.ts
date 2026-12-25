@@ -308,15 +308,24 @@ export interface ApiClient {
     kind?: 'TODO' | 'PACK';
     /** 物品分组（issue #32）：与长期清单条目 category 同口径；不传 = 未分组 */
     category?: string;
+    /** 物品照片 URL（可选） */
+    photoUrl?: string;
   }): Promise<ChecklistItem>;
   /**
    * PATCH /checklists/items/:id（E7 CAS）
-   * 改名 / 改数量 / 改排序。`version` 必传（列表里的原值回传），
+   * 改名 / 改数量 / 改排序 / 改分组 / 改照片。`version` 必传（列表里的原值回传），
    * 冲突时服务端回 409，界面提示刷新重试。
    */
   updateChecklistItem(
     id: string,
-    input: { version: number; name?: string; quantity?: number; sort?: number },
+    input: {
+      version: number;
+      name?: string;
+      quantity?: number;
+      sort?: number;
+      category?: string | null;
+      photoUrl?: string | null;
+    },
   ): Promise<ChecklistItem>;
   /**
    * POST /checklists/items/:id/toggle（E7 CAS）
