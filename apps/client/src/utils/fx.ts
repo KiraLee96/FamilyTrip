@@ -43,6 +43,47 @@ export function minorUnitOf(currency: string): number {
   return MINOR_UNIT[currency.toUpperCase()] ?? 2;
 }
 
+/** 常用花销币种配置（CNY 默认首位，后接家庭出行高频外币） */
+export interface CurrencyOption {
+  /** ISO 4217 三位代码 */
+  code: string;
+  /** 面向家庭长辈与孩子的简体中文称呼 */
+  name: string;
+  /** 展示前缀符号（外币区分于人民币 ¥，避免混看） */
+  symbol: string;
+  /** 选择器可读标签，如「日元（JPY）」 */
+  label: string;
+}
+
+export const EXPENSE_CURRENCIES: readonly CurrencyOption[] = [
+  { code: 'CNY', name: '人民币', symbol: '¥', label: '人民币（CNY）' },
+  { code: 'JPY', name: '日元', symbol: 'JP¥', label: '日元（JPY）' },
+  { code: 'USD', name: '美元', symbol: 'US$', label: '美元（USD）' },
+  { code: 'HKD', name: '港币', symbol: 'HK$', label: '港币（HKD）' },
+  { code: 'EUR', name: '欧元', symbol: '€', label: '欧元（EUR）' },
+  { code: 'MYR', name: '林吉特', symbol: 'RM', label: '林吉特（MYR）' },
+  { code: 'THB', name: '泰铢', symbol: '฿', label: '泰铢（THB）' },
+  { code: 'SGD', name: '新加坡元', symbol: 'S$', label: '新加坡元（SGD）' },
+  { code: 'GBP', name: '英镑', symbol: '£', label: '英镑（GBP）' },
+  { code: 'KRW', name: '韩元', symbol: '₩', label: '韩元（KRW）' },
+  { code: 'AUD', name: '澳元', symbol: 'A$', label: '澳元（AUD）' },
+] as const;
+
+const CURRENCY_MAP = new Map<string, CurrencyOption>(EXPENSE_CURRENCIES.map((c) => [c.code, c]));
+
+/** 根据币种代码获取展示元信息；未知代码兜底为代码本身 */
+export function getCurrencyOption(currency: string): CurrencyOption {
+  const code = (currency || 'CNY').trim().toUpperCase() || 'CNY';
+  return (
+    CURRENCY_MAP.get(code) ?? {
+      code,
+      name: code,
+      symbol: `${code} `,
+      label: code,
+    }
+  );
+}
+
 /** 十进制字符串 → 指定精度的定点整数（超出的位数四舍五入） */
 function parseFixed(input: string, digits: number): bigint {
   const text = input.trim();
@@ -133,4 +174,158 @@ export function todayLocal(): string {
   const d = new Date();
   const pad = (n: number): string => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * 最小货币单位整数字符串 → 主单位十进制字符串（按币种小数位精确转换）。
+ *
+ * 例：`minorToAmount('12000', 'JPY') -> '12000'`，
+ * `minorToAmount('56000', 'CNY') -> '560.00'`。
+ */
+export function minorToAmount(minor: string | number | bigint, currency: string): string {
+  const digits = minorUnitOf(currency);
+  const raw = typeof minor === 'bigint' ? minor.toString() : String(minor).trim();
+  if (/^-?\d+$/.test(raw)) {
+    return formatFixed(BigInt(raw), digits);
+  }
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed)) {
+    return parsed.toFixed(digits);
+  }
+  return formatFixed(0n, digits);
+}
+
+/** 按币种精度与千分位格式化数字部分（如 12000 JPY → "12,000"，560 CNY → "560.00"） */
+export function formatAmountNumber(amount: string, currency: string): string {
+  const text = amount.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(text)) return text;
+  const fixed = toCurrencyString(parseFixed(text, SCALE), currency);
+  const negative = fixed.startsWith('-');
+  const body = negative ? fixed.slice(1) : fixed;
+  const [intPart = '0', fracPart] = body.split('.');
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${negative ? '-' : ''}${grouped}${fracPart !== undefined ? `.${fracPart}` : ''}`;
+}
+
+/** 格式化带原币符号的金额（如 "¥368.00"、"JP¥12,000"、"US$85.50"） */
+export function formatCurrencyAmount(amount: string, currency: string): string {
+  const opt = getCurrencyOption(currency);
+  return `${opt.symbol}${formatAmountNumber(amount, opt.code)}`;
+}
+
+export interface FormattedExpenseAmounts {
+  isForeign: boolean;
+  /** 主展示金额（人民币为 ¥xx.xx，外币为原币符号金额如 JP¥12,000） */
+  primary: string;
+  /** 外币折合人民币文案（如「约 ¥560.00」；汇率缺失时为「暂未折算人民币」） */
+  secondary?: string;
+  /** 外币缺少人民币折算额时为 true（绝不静默按 1:1 填充） */
+  pendingRate: boolean;
+}
+
+/** 生成花销列表行所需的单币 / 双币展示文案 */
+export function formatExpenseAmounts(expense: {
+  amount: string;
+  currency?: string;
+  amountCny?: string;
+}): FormattedExpenseAmounts {
+  const currency = (expense.currency ?? 'CNY').trim().toUpperCase() || 'CNY';
+  const primary = formatCurrencyAmount(expense.amount, currency);
+  if (currency === 'CNY') {
+    return { isForeign: false, primary, pendingRate: false };
+  }
+  const cny = expense.amountCny?.trim();
+  if (cny !== undefined && cny !== '' && /^\d+(\.\d+)?$/.test(cny)) {
+    return {
+      isForeign: true,
+      primary,
+      secondary: `约 ${formatCurrencyAmount(cny, 'CNY')}`,
+      pendingRate: false,
+    };
+  }
+  return {
+    isForeign: true,
+    primary,
+    secondary: '暂未折算人民币',
+    pendingRate: true,
+  };
+}
+
+/** 校验用户输入的手动汇率（正数、最多 8 位小数；方向：1 人民币 = rate 原币） */
+export function isPositiveRate(input: string): boolean {
+  const t = input.trim();
+  if (!/^\d+(\.\d{1,8})?$/.test(t)) return false;
+  return Number(t) > 0;
+}
+
+export type ExpenseCnyPreview =
+  | { status: 'same_currency'; amountCny?: string }
+  | {
+      status: 'ready';
+      source: 'AUTO' | 'MANUAL';
+      effectiveRate: string;
+      amountCny?: string;
+    }
+  | { status: 'invalid_manual_rate'; message: string }
+  | { status: 'loading'; message: string }
+  | { status: 'missing_rate'; message: string };
+
+/**
+ * 计算花销表单的实时折合人民币预览。
+ *
+ * 铁律：当参考汇率暂缺且未填写手动汇率时，绝不静默回退 1:1，
+ * 返回 `missing_rate` 状态与口语化提示语。
+ */
+export function previewExpenseCny(args: {
+  amount: string;
+  currency: string;
+  autoRate?: string;
+  manualRate?: string;
+  rateLoading?: boolean;
+}): ExpenseCnyPreview {
+  const currency = (args.currency || 'CNY').trim().toUpperCase() || 'CNY';
+  const amount = args.amount.trim();
+  const hasValidAmount = /^\d+(\.\d+)?$/.test(amount);
+
+  if (currency === 'CNY') {
+    return {
+      status: 'same_currency',
+      ...(hasValidAmount ? { amountCny: formatAmountNumber(amount, 'CNY') } : {}),
+    };
+  }
+
+  const manual = (args.manualRate ?? '').trim();
+  if (manual !== '') {
+    if (!isPositiveRate(manual)) {
+      return {
+        status: 'invalid_manual_rate',
+        message: '汇率要填大于 0 的数字，最多 8 位小数，如 20.85',
+      };
+    }
+    return {
+      status: 'ready',
+      source: 'MANUAL',
+      effectiveRate: manual,
+      ...(hasValidAmount ? { amountCny: foreignToCny(amount, manual) } : {}),
+    };
+  }
+
+  const auto = (args.autoRate ?? '').trim();
+  if (auto !== '' && isPositiveRate(auto)) {
+    return {
+      status: 'ready',
+      source: 'AUTO',
+      effectiveRate: auto,
+      ...(hasValidAmount ? { amountCny: foreignToCny(amount, auto) } : {}),
+    };
+  }
+
+  if (args.rateLoading === true) {
+    return { status: 'loading', message: '正在查询当日参考汇率…' };
+  }
+
+  return {
+    status: 'missing_rate',
+    message: '暂无当日参考汇率，请先手动填写汇率后再保存（不会按 1:1 折算）',
+  };
 }

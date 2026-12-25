@@ -19,6 +19,7 @@ import Taro from '@tarojs/taro';
 import { ApiError, unwrap, type ApiClient } from './client';
 import { backendOutdatedHint } from '../utils/constants';
 import { decodeWishDescription, encodeWishDescription, normalizeWishTags } from '../utils/wishTags';
+import { minorToAmount } from '../utils/fx';
 import type {
   ApplyTemplateResult,
   AuthSession,
@@ -42,6 +43,7 @@ import type {
   MemoryArchive,
   MemorySnapshot,
   PresignUploadResult,
+  RateTier,
   TransportMode,
   Trip,
   TripAccessLevel,
@@ -244,7 +246,24 @@ function asDate(v: unknown): string | undefined {
 
 /** 分 → 元字符串（服务端金额一律最小货币单位整数，避免浮点误差） */
 function minorToYuan(v: unknown): string {
-  return (asNumber(v) / 100).toFixed(2);
+  return minorToAmount(asString(v) || '0', 'CNY');
+}
+
+/** 汇率/十进制字段提取：兼容 string / number / Decimal 对象，空串归一为 undefined */
+function optDecimalString(v: unknown): string | undefined {
+  if (typeof v === 'string') {
+    const t = v.trim();
+    return t === '' ? undefined : t;
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (
+    typeof v === 'object' &&
+    v !== null &&
+    typeof (v as { toFixed?: unknown }).toFixed === 'function'
+  ) {
+    return (v as { toFixed: () => string }).toFixed();
+  }
+  return undefined;
 }
 
 /** destinationsJson 等 JSON 字符串列 → 数组 */
@@ -414,15 +433,22 @@ function toItineraryItem(raw: Record<string, unknown>): ItineraryItem {
 }
 
 function toExpense(raw: Record<string, unknown>): Expense {
+  const currency = (asString(raw['currency']) || 'CNY').toUpperCase();
+  const exchangeRate = optDecimalString(raw['exchangeRate']);
+  const rateSource = optString(raw['rateSource']);
+  const rateTier = optString(raw['tier']) as RateTier | undefined;
   return {
     id: asString(raw['id']),
     tripId: asString(raw['tripId']),
     title: asString(raw['title']),
-    amount: minorToYuan(raw['amount']),
-    currency: asString(raw['currency']) || 'CNY',
+    amount: minorToAmount(asString(raw['amount']), currency),
+    currency,
     ...(raw['amountBase'] !== undefined && raw['amountBase'] !== null
-      ? { amountCny: minorToYuan(raw['amountBase']) }
+      ? { amountCny: minorToAmount(asString(raw['amountBase']), 'CNY') }
       : {}),
+    ...(exchangeRate !== undefined ? { exchangeRate } : {}),
+    ...(rateSource !== undefined ? { rateSource } : {}),
+    ...(rateTier !== undefined ? { rateTier } : {}),
     // 服务端行只存 ownerMemberId，未解析成员名；缺省空串由界面兜底
     payerName: asString(raw['payerName']),
     spentAt: asDate(raw['spentAt']) ?? asString(raw['spentAt']),
@@ -743,6 +769,7 @@ async function postBatch(
     title: string;
     amount: string;
     currency?: string;
+    manualRate?: string;
     category?: string;
     spentAt?: string;
     note?: string;
@@ -760,6 +787,9 @@ async function postBatch(
       title: row.title,
       amount: row.amount,
       currency: row.currency ?? 'CNY',
+      ...(row.manualRate !== undefined && row.manualRate.trim() !== ''
+        ? { manualRate: row.manualRate.trim() }
+        : {}),
       ...(row.category !== undefined ? { category: row.category } : {}),
       ...(row.spentAt !== undefined ? { spentAt: row.spentAt } : {}),
       ...(row.note !== undefined ? { note: row.note } : {}),
@@ -791,6 +821,7 @@ async function postRowByRow(
     title: string;
     amount: string;
     currency?: string;
+    manualRate?: string;
     category?: string;
     spentAt?: string;
     note?: string;
@@ -806,6 +837,9 @@ async function postRowByRow(
         title: row.title,
         amount: row.amount,
         ...(row.currency !== undefined ? { currency: row.currency } : {}),
+        ...(row.manualRate !== undefined && row.manualRate.trim() !== ''
+          ? { manualRate: row.manualRate.trim() }
+          : {}),
         ...(row.category !== undefined ? { category: row.category } : {}),
         ...(row.spentAt !== undefined ? { spentAt: row.spentAt } : {}),
         ...(row.note !== undefined ? { note: row.note } : {}),
@@ -1287,15 +1321,39 @@ export function createHttpClient(): ApiClient {
     },
     createExpense: async (input) => {
       // 信封 { expense }；amount 为主单位字符串（后端 toMinorUnits 按币种精度换算）
-      const r = await request<{ expense: Record<string, unknown> }>('POST', '/expenses', input);
+      const payload = {
+        tripId: input.tripId,
+        familyId: input.familyId,
+        title: input.title,
+        amount: input.amount,
+        currency: (input.currency ?? 'CNY').toUpperCase(),
+        ...(input.manualRate !== undefined && input.manualRate.trim() !== ''
+          ? { manualRate: input.manualRate.trim() }
+          : {}),
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.spentAt !== undefined ? { spentAt: input.spentAt } : {}),
+        ...(input.note !== undefined ? { note: input.note } : {}),
+      };
+      const r = await request<{ expense: Record<string, unknown> }>('POST', '/expenses', payload);
       return toExpense(r.expense);
     },
     updateExpense: async (id, input) => {
       // version 缺省时服务端 requireVersionOrSkip 跳过 CAS 校验
+      const payload = {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.amount !== undefined ? { amount: input.amount } : {}),
+        ...(input.currency !== undefined ? { currency: input.currency.toUpperCase() } : {}),
+        ...(input.manualRate !== undefined && input.manualRate.trim() !== ''
+          ? { manualRate: input.manualRate.trim() }
+          : {}),
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.spentAt !== undefined ? { spentAt: input.spentAt } : {}),
+        ...(input.note !== undefined ? { note: input.note } : {}),
+      };
       const r = await request<{ expense: Record<string, unknown> }>(
         'PATCH',
         `/expenses/${id}`,
-        input,
+        payload,
       );
       return toExpense(r.expense);
     },

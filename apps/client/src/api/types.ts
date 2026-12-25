@@ -551,6 +551,12 @@ export interface Expense {
   currency: string;
   /** 人民币折算额 */
   amountCny?: string;
+  /** 记账时刻固化的汇率（方向：1 元人民币 = exchangeRate 原币） */
+  exchangeRate?: string;
+  /** 汇率来源（AUTO / MANUAL / SAME_CURRENCY 等） */
+  rateSource?: string;
+  /** 汇率档位（SPOT_SELL） */
+  rateTier?: RateTier;
   payerName: string;
   spentAt: string;
   category?: string;

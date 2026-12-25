@@ -28,6 +28,14 @@ const amountInput = z
     message: '金额必须为非负数字字符串（主单位，如 "8600.00"）',
   });
 
+/** 手动覆盖汇率：正数、最多 8 位小数（方向：1 人民币 = rate 原币） */
+const manualRateInput = z
+  .union([z.string(), z.number()])
+  .transform((v) => String(v).trim())
+  .refine((s) => /^\d+(\.\d{1,8})?$/.test(s) && Number(s) > 0, {
+    message: '汇率须为大于 0 的数字（最多 8 位小数）',
+  });
+
 export const createExpenseSchema = z.object({
   tripId: idInput,
   familyId: idInput,
@@ -35,6 +43,8 @@ export const createExpenseSchema = z.object({
   /** 最小货币单位整数（分） */
   amount: amountInput,
   currency: z.string().length(3).default('CNY'),
+  /** 手动覆盖汇率（可选；方向：1 人民币 = rate 原币） */
+  manualRate: manualRateInput.optional(),
   /** 记账归属成员（可为虚拟成员）；缺省 = 操作者 */
   ownerMemberId: idInput.optional(),
   category: z.string().max(32).optional(),
@@ -50,6 +60,7 @@ export const updateExpenseSchema = z
     title: z.string().min(1).max(128).optional(),
     amount: amountInput.optional(),
     currency: z.string().length(3).optional(),
+    manualRate: manualRateInput.optional(),
     category: z.string().max(32).nullable().optional(),
     spentAt: dateInput.nullable().optional(),
     note: z.string().max(512).nullable().optional(),
@@ -68,6 +79,7 @@ export const createExpenseBatchRowSchema = z.object({
   title: z.string().min(1, '花费名称不能为空').max(128),
   amount: amountInput,
   currency: z.string().length(3).default('CNY'),
+  manualRate: manualRateInput.optional(),
   ownerMemberId: idInput.optional(),
   category: z.string().max(32).optional(),
   spentAt: dateInput.optional(),

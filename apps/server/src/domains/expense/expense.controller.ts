@@ -85,6 +85,7 @@ export function createExpenseDomain(o: ExpenseDomainOptions): ExpenseDomain {
           title: b.title,
           amount: b.amount,
           currency: b.currency,
+          ...(b.manualRate !== undefined ? { manualRate: b.manualRate } : {}),
           ownerMemberId: b.ownerMemberId !== undefined ? BigInt(b.ownerMemberId) : undefined,
           category: b.category,
           spentAt: b.spentAt,
@@ -112,6 +113,7 @@ export function createExpenseDomain(o: ExpenseDomainOptions): ExpenseDomain {
             title: row.title,
             amount: row.amount,
             currency: row.currency,
+            ...(row.manualRate !== undefined ? { manualRate: row.manualRate } : {}),
             ...(row.ownerMemberId !== undefined
               ? { ownerMemberId: BigInt(row.ownerMemberId) }
               : {}),

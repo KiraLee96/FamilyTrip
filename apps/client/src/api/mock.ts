@@ -12,6 +12,7 @@
 
 import { ApiError, unwrap, type ApiClient } from './client';
 import { decodeWishDescription, normalizeWishTags } from '../utils/wishTags';
+import { foreignToCny, isPositiveRate } from '../utils/fx';
 import type {
   ApplyTemplateResult,
   BatchExpenseResult,
@@ -703,6 +704,45 @@ function mockRateOf(base: string, quote: string): string | undefined {
   return Number.isFinite(v) && v > 0 ? v.toFixed(8) : undefined;
 }
 
+/** 计算 Mock 记账的汇率快照与人民币折算额（无汇率且无手动汇率时抛 5006，绝不回退 1:1） */
+function resolveMockExpenseSnapshot(
+  amount: string,
+  currency: string,
+  manualRate?: string,
+): {
+  amountCny: string;
+  exchangeRate?: string;
+  rateSource: string;
+  rateTier?: 'SPOT_SELL';
+} {
+  const cur = currency.toUpperCase();
+  if (cur === 'CNY') {
+    return { amountCny: amount, rateSource: 'SAME_CURRENCY' };
+  }
+  const manual = manualRate?.trim();
+  if (manual !== undefined && manual !== '') {
+    if (!isPositiveRate(manual)) {
+      throw new ApiError(400, '手动汇率须为大于 0 的数字');
+    }
+    return {
+      amountCny: foreignToCny(amount, manual),
+      exchangeRate: manual,
+      rateSource: 'MANUAL',
+      rateTier: 'SPOT_SELL',
+    };
+  }
+  const auto = mockRateOf('CNY', cur);
+  if (auto === undefined) {
+    throw new ApiError(5006, `缺少 CNY→${cur} 参考汇率，请手动填写汇率`);
+  }
+  return {
+    amountCny: foreignToCny(amount, auto),
+    exchangeRate: auto,
+    rateSource: 'MOCK',
+    rateTier: 'SPOT_SELL',
+  };
+}
+
 /** 模拟网络延迟，让 loading 态真实可见 */
 const delay = (ms = 180): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -768,7 +808,9 @@ function summarizeExpenses(list: Expense[]): ExpenseSummary {
   const byCategory = new Map<string, number>();
   let total = 0;
   for (const e of list) {
-    const v = Number(e.amountCny ?? e.amount);
+    // 绝不把无折算额的外币按 1:1 计入人民币汇总
+    const v =
+      e.currency === 'CNY' ? Number(e.amount) : e.amountCny !== undefined ? Number(e.amountCny) : 0;
     total += v;
     byMember.set(e.payerName, (byMember.get(e.payerName) ?? 0) + v);
     const cat = e.category ?? '未分类';
@@ -1667,14 +1709,18 @@ export function createMockClient(): ApiClient {
       return respond(summarizeExpenses(state.expenses.filter((e) => e.tripId === tripId)));
     },
     async createExpense(input) {
+      const currency = (input.currency ?? 'CNY').toUpperCase();
+      const snap = resolveMockExpenseSnapshot(input.amount, currency, input.manualRate);
       const e: Expense = {
         id: nextId('expense'),
         tripId: input.tripId,
         title: input.title,
         amount: input.amount,
-        currency: input.currency ?? 'CNY',
-        // Mock 不做汇率折算：amountCny 直接等同主币种金额（真后端走 fx 域）
-        amountCny: input.amount,
+        currency,
+        amountCny: snap.amountCny,
+        ...(snap.exchangeRate !== undefined ? { exchangeRate: snap.exchangeRate } : {}),
+        rateSource: snap.rateSource,
+        ...(snap.rateTier !== undefined ? { rateTier: snap.rateTier } : {}),
         // 垫付人缺省 = 当前操作者（后端同口径）
         payerName: ME.nickname,
         spentAt: input.spentAt ?? today(),
@@ -1688,11 +1734,23 @@ export function createMockClient(): ApiClient {
       const e = state.expenses.find((x) => x.id === id);
       if (!e) throw new ApiError(404, '花销不存在');
       if (input.title !== undefined) e.title = input.title;
-      if (input.amount !== undefined) {
-        e.amount = input.amount;
-        if ((input.currency ?? e.currency) === 'CNY') e.amountCny = input.amount;
+      const nextCurrency = (input.currency ?? e.currency).toUpperCase();
+      const nextAmount = input.amount ?? e.amount;
+      if (
+        input.amount !== undefined ||
+        input.currency !== undefined ||
+        input.manualRate !== undefined
+      ) {
+        const snap = resolveMockExpenseSnapshot(nextAmount, nextCurrency, input.manualRate);
+        e.amount = nextAmount;
+        e.currency = nextCurrency;
+        e.amountCny = snap.amountCny;
+        if (snap.exchangeRate !== undefined) e.exchangeRate = snap.exchangeRate;
+        else delete e.exchangeRate;
+        e.rateSource = snap.rateSource;
+        if (snap.rateTier !== undefined) e.rateTier = snap.rateTier;
+        else delete e.rateTier;
       }
-      if (input.currency !== undefined) e.currency = input.currency;
       if (input.category !== undefined) e.category = input.category ?? undefined;
       if (input.spentAt !== undefined) e.spentAt = input.spentAt ?? today();
       if (input.note !== undefined) e.note = input.note ?? undefined;
@@ -1713,19 +1771,30 @@ export function createMockClient(): ApiClient {
           if (errors.length < 5) errors.push(`${row.title || '(无名称)'}：金额或名称非法`);
           continue;
         }
-        state.expenses.push({
-          id: nextId('expense'),
-          tripId: input.tripId,
-          title: row.title.trim(),
-          amount: row.amount,
-          currency: row.currency ?? 'CNY',
-          amountCny: row.amount,
-          payerName: ME.nickname,
-          spentAt: row.spentAt ?? today(),
-          ...(row.category !== undefined ? { category: row.category } : {}),
-          ...(row.note !== undefined ? { note: row.note } : {}),
-        });
-        created += 1;
+        try {
+          const currency = (row.currency ?? 'CNY').toUpperCase();
+          const snap = resolveMockExpenseSnapshot(row.amount, currency, row.manualRate);
+          state.expenses.push({
+            id: nextId('expense'),
+            tripId: input.tripId,
+            title: row.title.trim(),
+            amount: row.amount,
+            currency,
+            amountCny: snap.amountCny,
+            ...(snap.exchangeRate !== undefined ? { exchangeRate: snap.exchangeRate } : {}),
+            rateSource: snap.rateSource,
+            ...(snap.rateTier !== undefined ? { rateTier: snap.rateTier } : {}),
+            payerName: ME.nickname,
+            spentAt: row.spentAt ?? today(),
+            ...(row.category !== undefined ? { category: row.category } : {}),
+            ...(row.note !== undefined ? { note: row.note } : {}),
+          });
+          created += 1;
+        } catch (e: unknown) {
+          if (errors.length < 5) {
+            errors.push(`${row.title}：${e instanceof Error ? e.message : '写入失败'}`);
+          }
+        }
       }
       const result: BatchExpenseResult = { created, failed: rows.length - created, errors };
       await delay();

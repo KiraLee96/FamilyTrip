@@ -409,6 +409,8 @@ export interface ApiClient {
     /** 主单位金额字符串，如 "368.00"（后端落库前转最小货币单位） */
     amount: string;
     currency?: string;
+    /** 手动覆盖汇率（可选；方向：1 元人民币 = manualRate 原币） */
+    manualRate?: string;
     category?: string;
     /** YYYY-MM-DD，缺省为今天 */
     spentAt?: string;
@@ -421,6 +423,8 @@ export interface ApiClient {
       title?: string;
       amount?: string;
       currency?: string;
+      /** 手动覆盖汇率（可选；方向：1 元人民币 = manualRate 原币） */
+      manualRate?: string;
       category?: string | null;
       spentAt?: string | null;
       note?: string | null;
@@ -442,6 +446,7 @@ export interface ApiClient {
       title: string;
       amount: string;
       currency?: string;
+      manualRate?: string;
       category?: string;
       /** YYYY-MM-DD */
       spentAt?: string;

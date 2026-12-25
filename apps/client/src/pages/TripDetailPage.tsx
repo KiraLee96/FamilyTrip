@@ -40,8 +40,18 @@ import { PageLayout } from '../components/PageLayout';
 import { RegionSheet } from '../components/RegionPicker';
 import { Progress, StatusChip, dateRange, shortDate, weekday } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
+import { useFxRate } from '../hooks/useFxRate';
 import { useTripMembersMap } from '../hooks/useTripMembersMap';
 import { rangeText } from '../utils/calendar';
+import {
+  EXPENSE_CURRENCIES,
+  formatAmountNumber,
+  formatExpenseAmounts,
+  formatRate,
+  getCurrencyOption,
+  isPositiveRate,
+  previewExpenseCny,
+} from '../utils/fx';
 import {
   findTripConflicts,
   findTripsNeedingMembers,
@@ -2869,33 +2879,47 @@ function ExpenseTab({
                 onCancel={() => setEditingId(null)}
               />
             ) : (
-              <View className="exp" key={e.id}>
-                <View className="exp__icon">
-                  <Icon name="wallet" size={17} />
-                </View>
-                <View className="exp__body">
-                  <Text className="exp__title">{e.title}</Text>
-                  <Text className="exp__sub">
-                    {e.payerName} · {shortDate(e.spentAt)}
-                    {e.category ? ` · ${e.category}` : ''}
-                    {e.note ? ` · ${e.note}` : ''}
-                  </Text>
-                </View>
-                <Text className="exp__amt">¥{e.amount}</Text>
-                {!readonly && (
-                  <>
-                    <View className="icon-btn" onClick={() => setEditingId(e.id)}>
-                      <Icon name="edit" size={14} />
+              (() => {
+                const amtView = formatExpenseAmounts(e);
+                return (
+                  <View className="exp" key={e.id}>
+                    <View className="exp__icon">
+                      <Icon name="wallet" size={17} />
                     </View>
-                    <View
-                      className="icon-btn icon-btn--danger"
-                      onClick={() => removeExpense(e.id, e.title, reloadAll)}
-                    >
-                      <Icon name="trash" size={14} />
+                    <View className="exp__body">
+                      <Text className="exp__title">{e.title}</Text>
+                      <Text className="exp__sub">
+                        {e.payerName} · {shortDate(e.spentAt)}
+                        {e.category ? ` · ${e.category}` : ''}
+                        {e.note ? ` · ${e.note}` : ''}
+                      </Text>
                     </View>
-                  </>
-                )}
-              </View>
+                    <View className="exp__amt-wrap">
+                      <Text className="exp__amt">{amtView.primary}</Text>
+                      {amtView.secondary !== undefined && (
+                        <Text
+                          className={`exp__amt-sub ${amtView.pendingRate ? 'exp__amt-sub--pending' : ''}`}
+                        >
+                          {amtView.secondary}
+                        </Text>
+                      )}
+                    </View>
+                    {!readonly && (
+                      <>
+                        <View className="icon-btn" onClick={() => setEditingId(e.id)}>
+                          <Icon name="edit" size={14} />
+                        </View>
+                        <View
+                          className="icon-btn icon-btn--danger"
+                          onClick={() => removeExpense(e.id, e.title, reloadAll)}
+                        >
+                          <Icon name="trash" size={14} />
+                        </View>
+                      </>
+                    )}
+                  </View>
+                );
+              })()
             ),
           )
         )}
@@ -2943,7 +2967,7 @@ function ExpenseTab({
   );
 }
 
-/** 新增 / 编辑花销表单（编辑态传入 expense 预填） */
+/** 新增 / 编辑花销表单（编辑态传入 expense 预填；支持多币种与手动覆盖汇率） */
 function ExpenseForm({
   tripId,
   familyId,
@@ -2957,13 +2981,72 @@ function ExpenseForm({
   onDone: () => void;
   onCancel: () => void;
 }) {
+  const initialCurrency = (expense?.currency ?? 'CNY').toUpperCase();
+  const initialManualRate =
+    initialCurrency !== 'CNY' &&
+    expense?.rateSource === 'MANUAL' &&
+    expense.exchangeRate !== undefined
+      ? formatRate(expense.exchangeRate)
+      : '';
+
   const [title, setTitle] = useState(expense?.title ?? '');
+  const [currency, setCurrency] = useState(initialCurrency);
   const [amount, setAmount] = useState(expense?.amount ?? '');
+  const [manualRate, setManualRate] = useState(initialManualRate);
   const [category, setCategory] = useState(expense?.category ?? '');
   const [spentAt, setSpentAt] = useState(expense?.spentAt.slice(0, 10) ?? todayYmd());
   const [note, setNote] = useState(expense?.note ?? '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+
+  const isForeign = currency !== 'CNY';
+  const currencyOpt = getCurrencyOption(currency);
+  const currencyOptions = useMemo(() => {
+    const exists = EXPENSE_CURRENCIES.some((c) => c.code === currency);
+    return exists ? [...EXPENSE_CURRENCIES] : [...EXPENSE_CURRENCIES, currencyOpt];
+  }, [currency, currencyOpt]);
+  const currencyIndex = Math.max(
+    0,
+    currencyOptions.findIndex((c) => c.code === currency),
+  );
+
+  // 选择外币时按花销日期拉取当日现汇卖出价，不在输入金额时重复请求
+  const fx = useFxRate({
+    base: 'CNY',
+    quote: currency,
+    date: spentAt,
+    enabled: isForeign,
+  });
+
+  const preview = useMemo(
+    () =>
+      previewExpenseCny({
+        amount,
+        currency,
+        autoRate: fx.rate?.rate,
+        manualRate,
+        rateLoading: fx.loading,
+      }),
+    [amount, currency, fx.rate?.rate, fx.loading, manualRate],
+  );
+
+  const handleCurrencyChange = (nextCode: string): void => {
+    const upper = nextCode.toUpperCase();
+    setCurrency(upper);
+    setErr('');
+    if (upper === 'CNY') {
+      setManualRate('');
+    } else if (
+      expense !== undefined &&
+      expense.currency.toUpperCase() === upper &&
+      expense.rateSource === 'MANUAL' &&
+      expense.exchangeRate !== undefined
+    ) {
+      setManualRate(formatRate(expense.exchangeRate));
+    } else {
+      setManualRate('');
+    }
+  };
 
   const submit = useCallback(async () => {
     const amt = amount.trim();
@@ -2972,16 +3055,36 @@ function ExpenseForm({
       return;
     }
     if (!/^\d+(\.\d+)?$/.test(amt)) {
-      setErr('金额须为非负数字，如 368.00');
+      setErr(
+        currency === 'CNY'
+          ? '金额须为非负数字，如 368.00'
+          : `金额须为非负数字（${currencyOpt.name}）`,
+      );
       return;
     }
+
+    const trimmedManual = manualRate.trim();
+    if (isForeign) {
+      if (trimmedManual !== '' && !isPositiveRate(trimmedManual)) {
+        setErr('手动汇率要填大于 0 的数字，最多 8 位小数，如 20.85');
+        return;
+      }
+      if (trimmedManual === '' && fx.rate === undefined) {
+        setErr('暂无当日参考汇率，请先手动填写汇率后再保存');
+        return;
+      }
+    }
+
     setBusy(true);
     setErr('');
     try {
+      const ratePayload = isForeign && trimmedManual !== '' ? { manualRate: trimmedManual } : {};
       if (expense) {
         await api.updateExpense(expense.id, {
           title: title.trim(),
           amount: amt,
+          currency,
+          ...ratePayload,
           category: category === '' ? null : category,
           spentAt,
           note: note.trim() === '' ? null : note.trim(),
@@ -2992,6 +3095,8 @@ function ExpenseForm({
           familyId,
           title: title.trim(),
           amount: amt,
+          currency,
+          ...ratePayload,
           ...(category !== '' ? { category } : {}),
           spentAt,
           ...(note.trim() !== '' ? { note: note.trim() } : {}),
@@ -3003,7 +3108,22 @@ function ExpenseForm({
     } finally {
       setBusy(false);
     }
-  }, [title, amount, category, spentAt, note, expense, tripId, familyId, onDone]);
+  }, [
+    title,
+    amount,
+    currency,
+    currencyOpt.name,
+    isForeign,
+    manualRate,
+    fx.rate,
+    category,
+    spentAt,
+    note,
+    expense,
+    tripId,
+    familyId,
+    onDone,
+  ]);
 
   return (
     <View className={expense ? 'card expense-edit' : 'card'}>
@@ -3024,15 +3144,36 @@ function ExpenseForm({
         />
       </View>
 
+      <View className="field">
+        <Text className="field__label">付款币种</Text>
+        <Picker
+          mode="selector"
+          range={currencyOptions.map((c) => c.label)}
+          value={currencyIndex}
+          onChange={(e) => {
+            const idx = Number(e.detail.value);
+            const chosen = currencyOptions[idx];
+            if (chosen) handleCurrencyChange(chosen.code);
+          }}
+        >
+          <View className="picker-row">
+            <Text className="picker-row__val">{currencyOpt.label}</Text>
+            <Icon name="chevron-right" size={14} />
+          </View>
+        </Picker>
+      </View>
+
       <View className="row-between" style={{ gap: 10 }}>
         <View className="field" style={{ flex: 1 }}>
-          <Text className="field__label">金额（元）</Text>
+          <Text className="field__label">
+            {isForeign ? `金额（${currencyOpt.name}）` : '金额（元）'}
+          </Text>
           <Input
             className="input"
             type="digit"
             value={amount}
             onInput={(e) => setAmount(e.detail.value)}
-            placeholder="0.00"
+            placeholder={currency === 'JPY' || currency === 'KRW' ? '如：12000' : '0.00'}
           />
         </View>
         <View className="field" style={{ flex: 1 }}>
@@ -3044,6 +3185,75 @@ function ExpenseForm({
           </Picker>
         </View>
       </View>
+
+      {isForeign && (
+        <View className="fx-box">
+          <View className="fx-box__head">
+            {fx.loading ? (
+              <Text className="fx-box__info">正在查询当日参考汇率…</Text>
+            ) : fx.rate !== undefined ? (
+              <Text className="fx-box__info">
+                参考现汇卖出价：1 元人民币 = {formatRate(fx.rate.rate)} {currencyOpt.name}
+              </Text>
+            ) : (
+              <Text className="fx-box__warn">
+                暂无当日参考汇率，请在下面手动填写汇率（不会按 1:1 记账）
+              </Text>
+            )}
+            {manualRate.trim() !== '' && fx.rate !== undefined && (
+              <Text className="fx-box__reset" onClick={() => setManualRate('')}>
+                用参考汇率
+              </Text>
+            )}
+          </View>
+
+          {expense !== undefined &&
+            expense.currency.toUpperCase() === currency &&
+            expense.exchangeRate !== undefined &&
+            manualRate.trim() === '' && (
+              <Text className="fx-box__info" style={{ display: 'block', marginTop: 4 }}>
+                上次记账汇率：1 元人民币 = {formatRate(expense.exchangeRate)} {currencyOpt.name}
+              </Text>
+            )}
+
+          <View className="field" style={{ marginTop: 8, marginBottom: 0 }}>
+            <Text className="field__label">
+              手动改汇率（1 元人民币换多少{currencyOpt.name}，选填）
+            </Text>
+            <Input
+              className="input"
+              type="digit"
+              value={manualRate}
+              onInput={(e) => setManualRate(e.detail.value)}
+              placeholder={
+                fx.rate !== undefined
+                  ? `不填则按 ${formatRate(fx.rate.rate)} 折算`
+                  : '请填写汇率，如 20.85'
+              }
+            />
+          </View>
+
+          {preview.status === 'ready' && preview.amountCny !== undefined && (
+            <View className="fx-box__preview">
+              <Text>折合人民币：约 ¥{formatAmountNumber(preview.amountCny, 'CNY')}</Text>
+              <Text className="fx-box__preview-sub">
+                {preview.source === 'MANUAL' ? '按手动汇率' : '按参考汇率'}{' '}
+                {formatRate(preview.effectiveRate)} 折算
+              </Text>
+            </View>
+          )}
+          {preview.status === 'invalid_manual_rate' && (
+            <Text className="fx-box__warn" style={{ display: 'block', marginTop: 6 }}>
+              {preview.message}
+            </Text>
+          )}
+          {preview.status === 'missing_rate' && (
+            <Text className="fx-box__warn" style={{ display: 'block', marginTop: 6 }}>
+              {preview.message}
+            </Text>
+          )}
+        </View>
+      )}
 
       <View className="field">
         <Text className="field__label">类目</Text>

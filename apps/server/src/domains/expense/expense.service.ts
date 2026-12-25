@@ -25,7 +25,12 @@ import type { Row, TableDriver } from '../../common/db/table-client.js';
 import type { DomainContext, TxHandle } from '../domain-context.js';
 import { serializeRow } from '../domain-context.js';
 import { ACTIVE_RATE_TIER } from '../../common/fx/rate-tier.js';
-import { sumMinorUnits, toMinorUnits } from '../../common/fx/amount.js';
+import {
+  convertToBase,
+  fromMinorUnits,
+  sumMinorUnits,
+  toMinorUnits,
+} from '../../common/fx/amount.js';
 import { buildPageMeta, normalizePageQuery } from '../../common/pagination/pagination.js';
 import {
   IdempotencyConflictError,
@@ -129,6 +134,7 @@ export class ExpenseService {
       title: string;
       amount: string;
       currency: string;
+      manualRate?: string;
       ownerMemberId?: bigint;
       category?: string;
       spentAt?: string;
@@ -141,16 +147,19 @@ export class ExpenseService {
       await this.assertTripExpenseWritable(tx.db, t, userId);
 
       // 字符串 → 最小单位整数（不经 number）
-      const amountMinor = toMinorUnits(input.amount, input.currency);
+      const currency = input.currency.toUpperCase();
+      const amountMinor = toMinorUnits(input.amount, currency);
 
       const now = await tx.db.dbNow();
       const spentAt = input.spentAt ?? now.toISOString().slice(0, 10);
 
-      // 汇率快照：同币种时 rate=1，不查汇率源
+      // 汇率快照：同币种时 rate=1，不查汇率源；有手动汇率时优先用手动汇率
       const { amountBase, exchangeRate, rateSource } = await this.snapshotAmount(
-        input.currency,
+        currency,
+        input.amount,
         amountMinor,
         spentAt,
+        input.manualRate,
       );
 
       const id = tx.write.nextId();
@@ -162,10 +171,10 @@ export class ExpenseService {
         ownerMemberId: input.ownerMemberId ?? null,
         title: input.title,
         amount: amountMinor,
-        currency: input.currency.toUpperCase(),
+        currency,
         amountBase,
         exchangeRate,
-        rateDate: new Date(`${spentAt}T00:00:00.000Z`),
+        rateDate: spentAt,
         tier: ACTIVE_RATE_TIER,
         rateSource,
         rateBy: userId,
@@ -211,6 +220,7 @@ export class ExpenseService {
         title: string;
         amount: string;
         currency: string;
+        manualRate?: string;
         ownerMemberId?: bigint;
         category?: string;
         spentAt?: string;
@@ -247,6 +257,7 @@ export class ExpenseService {
             title: row.title,
             amount: row.amount,
             currency: row.currency,
+            ...(row.manualRate !== undefined ? { manualRate: row.manualRate } : {}),
             ...(row.ownerMemberId !== undefined ? { ownerMemberId: row.ownerMemberId } : {}),
             ...(row.category !== undefined ? { category: row.category } : {}),
             ...(row.spentAt !== undefined ? { spentAt: row.spentAt } : {}),
@@ -433,6 +444,7 @@ export class ExpenseService {
       title?: string;
       amount?: string;
       currency?: string;
+      manualRate?: string;
       category?: string | null;
       spentAt?: string | null;
       note?: string | null;
@@ -455,19 +467,27 @@ export class ExpenseService {
       if (patch.spentAt !== undefined) {
         data['spentAt'] =
           patch.spentAt === null ? null : new Date(`${patch.spentAt}T00:00:00.000Z`);
-        data['rateDate'] =
-          patch.spentAt === null ? null : new Date(`${patch.spentAt}T00:00:00.000Z`);
+        data['rateDate'] = patch.spentAt;
       }
 
-      // 金额或币种变了 → 必须重算折算快照（否则 amount_base 与 amount 不一致）
-      const nextCurrency = (patch.currency ?? String(e['currency'])).toUpperCase();
-      if (patch.amount !== undefined || patch.currency !== undefined) {
-        const amountMinor =
-          patch.amount !== undefined
-            ? toMinorUnits(patch.amount, nextCurrency)
-            : (e['amount'] as bigint);
+      // 金额、币种或手动汇率变了 → 必须重算折算快照（否则 amount_base 与 amount 不一致）
+      const prevCurrency = String(e['currency']).toUpperCase();
+      const nextCurrency = (patch.currency ?? prevCurrency).toUpperCase();
+      if (
+        patch.amount !== undefined ||
+        patch.currency !== undefined ||
+        patch.manualRate !== undefined
+      ) {
+        const amountStr = patch.amount ?? fromMinorUnits(e['amount'] as bigint, prevCurrency);
+        const amountMinor = toMinorUnits(amountStr, nextCurrency);
         const dateForRate = patch.spentAt ?? ymd(e['spentAt']);
-        const snap = await this.snapshotAmount(nextCurrency, amountMinor, dateForRate);
+        const snap = await this.snapshotAmount(
+          nextCurrency,
+          amountStr,
+          amountMinor,
+          dateForRate,
+          patch.manualRate,
+        );
 
         data['amount'] = amountMinor;
         data['currency'] = nextCurrency;
@@ -535,34 +555,44 @@ export class ExpenseService {
    * 折算快照。
    *
    * 同币种 → rate=1，不查源（避免无谓的汇率依赖与 M4 一致性风险）。
-   * 跨币种 → 查 `SPOT_SELL` 档位；查不到**直接失败**（5006），
+   * 手动汇率 → 按 1 CNY = manualRate 原币直接折算，rateSource = 'MANUAL'。
+   * 跨币种自动 → 查 `SPOT_SELL` 档位（base='CNY', quote=cur）；查不到**直接失败**（5006），
    * 不静默退化成 1:1 —— 那会造成账目系统性错误且无人察觉。
    */
   private async snapshotAmount(
     currency: string,
+    amountStr: string,
     amountMinor: bigint,
     date: string,
+    manualRate?: string,
   ): Promise<{ amountBase: bigint; exchangeRate: Decimal | null; rateSource: string }> {
     const cur = currency.toUpperCase();
     if (cur === 'CNY') {
       return { amountBase: amountMinor, exchangeRate: null, rateSource: 'SAME_CURRENCY' };
     }
 
-    const got = await this.o.resolveRate({ base: cur, quote: 'CNY', tier: ACTIVE_RATE_TIER, date });
+    if (manualRate !== undefined) {
+      const rate = new Decimal(manualRate);
+      if (!rate.isFinite() || rate.isZero() || rate.isNegative()) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, `手动汇率非法：${manualRate}`);
+      }
+      const amountBase = convertToBase(amountStr, rate, 'CNY');
+      return { amountBase, exchangeRate: rate, rateSource: 'MANUAL' };
+    }
+
+    const got = await this.o.resolveRate({ base: 'CNY', quote: cur, tier: ACTIVE_RATE_TIER, date });
     if (!got) {
       throw new AppError(
         ErrorCode.FX_SOURCE_MISCONFIGURED,
-        `缺少 ${cur}/CNY 的 ${ACTIVE_RATE_TIER} 汇率（${date}），无法完成折算`,
+        `缺少 CNY/${cur} 的 ${ACTIVE_RATE_TIER} 汇率（${date}），无法完成折算`,
       );
     }
 
-    // convertToBase 语义：amount / rate（rate 是「1 外币 = ? 本币」的现钞卖出价的反比处理）
     const rate = new Decimal(got.rate);
     if (!rate.isFinite() || rate.isZero() || rate.isNegative()) {
       throw new AppError(ErrorCode.FX_SOURCE_MISCONFIGURED, `汇率非法：${got.rate}`);
     }
-    const baseFloat = new Decimal(amountMinor.toString()).div(rate);
-    const amountBase = BigInt(baseFloat.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0));
+    const amountBase = convertToBase(amountStr, rate, 'CNY');
 
     return { amountBase, exchangeRate: rate, rateSource: got.source };
   }
