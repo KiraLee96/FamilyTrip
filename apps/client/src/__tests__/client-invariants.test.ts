@@ -100,6 +100,27 @@ describe('客户端跨端样式与工程不变量', () => {
     expect(violations).toEqual([]);
   });
 
+  it('禁止在客户端源码中对 BigInt 使用 ** 幂运算（Babel 会降级为不支持 BigInt 的 Math.pow）', () => {
+    const srcFiles = [
+      ...collectFiles(join(CLIENT_ROOT, 'src'), '.ts'),
+      ...collectFiles(join(CLIENT_ROOT, 'src'), '.tsx'),
+    ].filter((f) => !f.includes('__tests__') && !f.endsWith('.test.ts'));
+    expect(srcFiles.length).toBeGreaterThan(10);
+
+    const violations: string[] = [];
+    for (const file of srcFiles) {
+      const content = readFileSync(file, 'utf8');
+      const lines = content.split('\n');
+      lines.forEach((line, idx) => {
+        if (/^\s*(\/\*|\*|\/\/)/.test(line)) return;
+        if (/\b\d+n\s*\*\*|\*\*\s*BigInt\b|\bBigInt\([^)]*\)\s*\*\*/.test(line)) {
+          violations.push(`${file}:${idx + 1} -> ${line.trim()}`);
+        }
+      });
+    }
+    expect(violations).toEqual([]);
+  });
+
   it('仓库根目录 .cmd 脚本仅含 ASCII 字节且使用 CRLF 换行', () => {
     const cmdFiles = readdirSync(REPO_ROOT)
       .filter((name) => name.toLowerCase().endsWith('.cmd'))

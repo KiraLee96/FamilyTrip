@@ -11,9 +11,22 @@
  *   BigInt 定点运算，内部统一 12 位小数（覆盖 DECIMAL(18,8) 的汇率）。
  */
 
+/**
+ * 计算 10^n（BigInt）。
+ * 严禁使用 `10n ** BigInt(n)`：Taro/Babel 会把 `**` 降级为 `Math.pow(10n, ...)`，
+ * 在小程序运行时直接抛出 TypeError 导致 common.js 启动崩溃白屏。
+ */
+function pow10(n: number): bigint {
+  let result = 1n;
+  for (let i = 0; i < n; i++) {
+    result *= 10n;
+  }
+  return result;
+}
+
 /** 内部运算精度（小数位） */
 const SCALE = 12;
-const SCALE_DIGITS = 10n ** BigInt(SCALE);
+const SCALE_DIGITS = pow10(SCALE);
 
 /**
  * 币种小数位。
@@ -94,7 +107,7 @@ function parseFixed(input: string, digits: number): bigint {
   const body = negative ? text.slice(1) : text;
   const [intPart = '0', fracPart = ''] = body.split('.');
   const frac = (fracPart + '0'.repeat(digits)).slice(0, digits);
-  const value = BigInt(intPart) * 10n ** BigInt(digits) + BigInt(frac === '' ? '0' : frac);
+  const value = BigInt(intPart) * pow10(digits) + BigInt(frac === '' ? '0' : frac);
   return negative ? -value : value;
 }
 
@@ -102,7 +115,7 @@ function parseFixed(input: string, digits: number): bigint {
 function formatFixed(value: bigint, digits: number): string {
   const negative = value < 0n;
   const abs = negative ? -value : value;
-  const base = 10n ** BigInt(digits);
+  const base = pow10(digits);
   const intPart = abs / base;
   const fracPart = abs % base;
   const frac = digits === 0 ? '' : `.${fracPart.toString().padStart(digits, '0')}`;
@@ -123,7 +136,7 @@ function divRound(numerator: bigint, denominator: bigint): bigint {
 /** 把 12 位定点值按目标币种精度输出 */
 function toCurrencyString(value12: bigint, currency: string): string {
   const digits = minorUnitOf(currency);
-  const scaled = divRound(value12, 10n ** BigInt(SCALE - digits));
+  const scaled = divRound(value12, pow10(SCALE - digits));
   return formatFixed(scaled, digits);
 }
 
