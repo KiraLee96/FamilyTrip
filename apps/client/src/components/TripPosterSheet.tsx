@@ -44,7 +44,6 @@ import {
   isAlbumAuthDenied,
   isPrivacyScopeMissing,
   isUserCancel,
-  shareFailureText,
 } from '../utils/posterShare';
 import {
   POSTER_WIDTH,
@@ -62,20 +61,6 @@ const CANVAS_ID = 'trip-poster';
 /** 统一短提示（toast 会被截断，只放一句话；长说明走 showModal） */
 function toast(title: string, icon: 'none' | 'success' = 'none'): void {
   void Taro.showToast({ title, icon });
-}
-
-/**
- * 小程序基础库能力探测：`showShareImageMenu` 2.14.4 起才有。
- * 直接调用在旧基础库上是 TypeError，原先会被 catch 成「不支持」再走同样会失败的保存，
- * 用户只看到一句一闪而过的 toast —— 现在先探测，再给明确的「保存后转发」出口。
- */
-function canUseShareImageMenu(): boolean {
-  try {
-    const canIUse = (Taro as unknown as { canIUse?: (api: string) => boolean }).canIUse;
-    return typeof canIUse === 'function' ? canIUse('showShareImageMenu') : true;
-  } catch {
-    return true;
-  }
 }
 
 /**
@@ -505,73 +490,6 @@ export function TripPosterSheet({
     }
   };
 
-  /** 「先保存再转发」出口：转发不可用/失败时给用户一个能继续的按钮 */
-  const offerSaveInstead = async (title: string, content: string): Promise<void> => {
-    try {
-      const res = await Taro.showModal({
-        title,
-        content,
-        confirmText: '保存图片',
-        cancelText: '知道了',
-      });
-      if (res.confirm) await save();
-    } catch {
-      toast('可以点「保存」把长图存到相册');
-    }
-  };
-
-  /** 分享图片（小程序走微信分享面板；H5 优先系统分享面板，不支持则引导保存） */
-  const share = async (): Promise<void> => {
-    if (busy) return;
-    if (imagePath === '') {
-      toast('长图还没生成好，请稍候再试');
-      return;
-    }
-    if (IS_WEAPP) {
-      if (!canUseShareImageMenu()) {
-        await offerSaveInstead(
-          '当前微信版本不能直接转发长图',
-          '可以先把长图保存到相册，再从相册转发给微信好友。',
-        );
-        return;
-      }
-      try {
-        // 基础库 2.14.4+；可发给微信好友/朋友圈
-        await Taro.showShareImageMenu({ path: imagePath });
-      } catch (e: unknown) {
-        if (isUserCancel(e)) return; // 打开了面板又关掉，属于正常操作
-        await offerSaveInstead('转发没有成功', shareFailureText(e));
-      }
-      return;
-    }
-    // H5：Web Share API 调起系统分享面板（手机浏览器可用，需用户手势+https）
-    // 🔴 DOM lib 已内置 Navigator.share/canShare，签名以 ShareData 为准；
-    //    files 字段在 TS 5.6 的 ShareData 中可能缺席，故用结构化断言而非扩展 Navigator。
-    if (typeof navigator.share !== 'function') {
-      await offerSaveInstead(
-        '当前浏览器不能直接分享长图',
-        '可以先把长图保存下来，再发给微信好友。',
-      );
-      return;
-    }
-    try {
-      // dataURL → Blob → File，走系统分享面板发送图片
-      const res = await fetch(imagePath);
-      const blob = await res.blob();
-      const file = new File([blob], `${coverTitle || tripTitle}-行程长图.png`, {
-        type: 'image/png',
-      });
-      const shareData = { files: [file], title: coverTitle || tripTitle };
-      if (typeof navigator.canShare === 'function' && !navigator.canShare(shareData)) {
-        throw new Error('files 分享不可用');
-      }
-      await navigator.share(shareData);
-    } catch (e: unknown) {
-      if (isUserCancel(e)) return;
-      await offerSaveInstead('分享没有成功', shareFailureText(e));
-    }
-  };
-
   const loading = q.loading || trip.loading;
 
   return (
@@ -611,7 +529,7 @@ export function TripPosterSheet({
             */}
             <ScrollView scrollY className="poster-sheet__body">
               <Text className="sheet__hint poster-hint">
-                仅含行程安排，不含邀请码 —— 未完成也能分享计划
+                生成本次行程安排长图，可保存到相册留存
               </Text>
 
               {/* 封面标题可自定义（2026-11-19）；留空则回退行程原标题 */}
@@ -673,7 +591,7 @@ export function TripPosterSheet({
 
             {imagePath !== '' && !busy ? (
               <Text className="poster-done">
-                <Icon name="check" size={13} /> 长图已生成，可直接分享或保存
+                <Icon name="check" size={13} /> 长图已生成，可保存到相册
               </Text>
             ) : null}
 
@@ -685,23 +603,12 @@ export function TripPosterSheet({
                 <Icon name="edit" size={14} />
                 {busy ? '生成中…' : '重新生成'}
               </View>
-              {/*
-                🔴 按钮只在「生成中」时不可点；长图没生成好时也要给反馈
-                （此前 imagePath 为空就挂空 onClick，用户点了完全没反应）。
-              */}
               <View
                 className={`btn sheet__op poster-op ${busy ? 'btn--busy' : ''}`}
-                onClick={busy ? undefined : () => void share()}
-              >
-                <Icon name="share" size={14} />
-                分享
-              </View>
-              <View
-                className={`btn btn--ghost sheet__op poster-op ${busy ? 'btn--busy' : ''}`}
                 onClick={busy ? undefined : () => void save()}
               >
                 <Icon name="download" size={14} />
-                保存
+                保存长图
               </View>
             </View>
           </>

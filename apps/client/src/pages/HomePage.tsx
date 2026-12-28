@@ -25,7 +25,7 @@ import { Link } from '../nav/Link';
 import { navigate } from '../nav';
 
 import { api, DATA_SOURCE } from '../api/index';
-import type { Trip, Wish } from '../api/types';
+import type { Trip } from '../api/types';
 import { retryLogin } from '../api/session';
 import { Avatar } from '../components/Avatar';
 import { Icon } from '../components/Icon';
@@ -33,7 +33,13 @@ import { ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
 import { PhotoCover } from '../components/PhotoCover';
 import { PendingRemindersCard } from '../components/ReminderPanel';
-import { MONTH_LABELS, WISH_STATUS_TEXT, daysUntil, shortDate } from '../components/shared';
+import {
+  MONTH_LABELS,
+  WISH_STATUS_TEXT,
+  daysUntil,
+  shortDate,
+  tripDays,
+} from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
 import { useSession } from '../hooks/useSession';
 import { useShareCard } from '../hooks/useShareCard';
@@ -118,7 +124,7 @@ export function HomePage() {
   return (
     <PageLayout
       title="旅行管家AllInOne"
-      sub="全家的下一站，从这里翻开"
+      sub="你的下一站，从这里翻开"
       badge={String(year)}
       actions={
         <Link to="/profile" className="head-btn head-btn--avatar">
@@ -151,20 +157,16 @@ export function HomePage() {
 
 /** 深绿主卡「下一站」：目的地 + 出发—到达虚线 + N 天后出发 + 三格信息 */
 function NextStopCard({ trip }: { trip: Trip }) {
-  const families = useAsync(
-    useCallback(() => api.listFamilies(), []),
-    [],
-  );
   const checks = useAsync(
-    useCallback(() => api.listTripChecklist(trip.id, 'SHARED'), [trip.id]),
+    useCallback(() => api.listTripChecklist(trip.id), [trip.id]),
     [trip.id],
   );
 
   const dest = trip.destinations?.[0]?.name ?? trip.title;
-  const memberCount = families.data?.[0]?.memberCount ?? 0;
   const days = daysUntil(trip.startDate);
-  const shared = checks.data ?? [];
-  const todo = shared.filter((c) => !c.done).length;
+  const spanDays = tripDays(trip);
+  const allChecks = checks.data ?? [];
+  const todo = allChecks.filter((c) => !c.done).length;
 
   return (
     <Link to={`/trips/${trip.id}`} className="hero">
@@ -200,8 +202,8 @@ function NextStopCard({ trip }: { trip: Trip }) {
           <Text className="hero__cell-cap">出发日期</Text>
         </View>
         <View className="hero__cell">
-          <Text className="hero__cell-v">{memberCount} 人</Text>
-          <Text className="hero__cell-cap">同行</Text>
+          <Text className="hero__cell-v">{spanDays > 0 ? `${spanDays} 天` : '待定'}</Text>
+          <Text className="hero__cell-cap">行程天数</Text>
         </View>
         <View className="hero__go">
           <Text>查看行程</Text>
@@ -209,17 +211,19 @@ function NextStopCard({ trip }: { trip: Trip }) {
         </View>
       </View>
 
-      {shared.length > 0 && (
+      {allChecks.length > 0 && (
         <View style={{ marginTop: 12 }}>
           <View className="progress__bar">
             <View
               className="progress__fill"
-              style={{ width: `${Math.round(((shared.length - todo) / shared.length) * 100)}%` }}
+              style={{
+                width: `${Math.round(((allChecks.length - todo) / allChecks.length) * 100)}%`,
+              }}
             />
           </View>
           <View className="progress__label">
             <Text>
-              行前准备 {shared.length - todo}/{shared.length}
+              行前准备 {allChecks.length - todo}/{allChecks.length}
             </Text>
             <Text>{todo > 0 ? `待办 ${todo} 项` : '已就绪'}</Text>
           </View>
@@ -236,7 +240,7 @@ function NextStopEmpty() {
       <Text className="hero__label">下一站</Text>
       <Text className="hero__title">还没有安排</Text>
       <Text className="hero__empty-cap">
-        点右下角的加号，把全家的第一个行程排上日程。想去的地方，从这张卡开始。
+        点右下角的加号，把你的第一个行程排上日程。想去的地方，从这张卡开始。
       </Text>
       <View style={{ marginTop: 14 }}>
         <Link to="/trips/new" className="head-btn head-btn--accent">
@@ -344,50 +348,22 @@ function BudgetCard({ trip }: { trip: Trip }) {
   );
 }
 
-/** 心愿便签：横排票据小卡，投票即「想去」 */
+/** 心愿便签：横排票据小卡，点击前往心愿清单 */
 function WishSlips() {
   const q = useAsync(
     useCallback(() => api.listWishes(), []),
     [],
   );
-  /** 投票的本地覆盖（id → Wish），避免整块重拉 */
-  const [local, setLocal] = useState<Record<string, Wish>>({});
-  const [busyId, setBusyId] = useState('');
 
   if (q.loading || q.error) return null;
-  const list = (q.data ?? []).map((w) => local[w.id] ?? w);
-  const open = list
-    .filter((w) => w.status !== 'ARCHIVED')
-    .sort((a, b) => b.votes - a.votes)
-    .slice(0, 4);
-
-  /**
-   * 投票（2026-10-27 修复）：服务端只回 `{ voteCount, votedByMe }`，
-   * 不是整条 wish —— 以前把返回值当 wish 写进本地，界面纹丝不动。
-   * 基准取「本地覆盖过的」优先，否则用列表里那条（首次投票没有本地缓存）。
-   */
-  const vote = async (wish: Wish) => {
-    setBusyId(wish.id);
-    try {
-      const r = await api.voteWish(wish.id);
-      setLocal((m) => {
-        const base = m[wish.id] ?? wish;
-        return { ...m, [wish.id]: { ...base, votes: r.votes, votedByMe: r.votedByMe } };
-      });
-    } catch (e: unknown) {
-      // 以前是空 catch —— 失败毫无反馈，用户只会说"投不了"
-      void Taro.showToast({ title: e instanceof Error ? e.message : '投票失败', icon: 'none' });
-    } finally {
-      setBusyId('');
-    }
-  };
+  const open = (q.data ?? []).filter((w) => w.status !== 'ARCHIVED').slice(0, 4);
 
   return (
     <>
       <View className="section-title">
         心愿便签
         <Text className="section-title__side" style={{ marginLeft: 8 }}>
-          全家想去的地方
+          想去的地方
         </Text>
         <Link to="/wishes" className="section-title__side" style={{ marginLeft: 'auto' }}>
           全部心愿
@@ -396,24 +372,16 @@ function WishSlips() {
       </View>
       {open.length === 0 ? (
         <View className="card">
-          <Text className="muted">还没有心愿，去心愿池添加一个吧</Text>
+          <Text className="muted">还没有心愿，去心愿清单添加一个吧</Text>
         </View>
       ) : (
         <View className="slip-rail">
           {open.map((w) => (
-            <View
-              className="note-slip"
-              key={w.id}
-              onClick={busyId === w.id ? undefined : () => void vote(w)}
-            >
+            <View className="note-slip" key={w.id} onClick={() => navigate('/wishes')}>
               <Text className="note-slip__title">{w.title}</Text>
               <View className="note-slip__row">
                 <Text className={`note-slip__st note-slip__st--${w.status.toLowerCase()}`}>
                   {WISH_STATUS_TEXT[w.status]}
-                </Text>
-                <Text className="note-slip__meta">
-                  <Icon name="heart" size={11} />
-                  {w.votes}
                 </Text>
               </View>
               {w.note ? (
@@ -429,20 +397,7 @@ function WishSlips() {
   );
 }
 
-/**
- * 最近回忆：**照片回忆组横向卡片**（2026-10-27 需求）
- * ============================================================================
- * 用户口径：「行程中的照片自动生成回忆墙。最近回忆显示之前所有旅行的照片，
- * 类似苹果手机相册的回忆功能」。
- *
- * 与旧实现的区别（为什么整段重写）：
- *   · 旧：`listMemories()` 取**最新一条** memoryArchive 快照 → 只显示一场旅行，
- *     而且必须先手动「生成回忆」才有数据；
- *   · 新：`listPhotoMemories()` 由服务端现算分组（有 tripId 按行程、无则按月份），
- *     **照片一上传就自动出现**，横向滑过去就是历次旅行。
- *
- * 头像池已在服务端按 `fileKey` 前缀排除，不会混进来。
- */
+/** 最近回忆：按行程/月份自动聚合的照片回忆组横向卡片 */
 function RecentMemory() {
   const q = useAsync(
     useCallback(() => api.listPhotoMemories({ limit: 8 }), []),
@@ -453,7 +408,6 @@ function RecentMemory() {
   const groups = q.data ?? [];
 
   const upload = async () => {
-    // 与回忆墙同一条路径：先问归属行程，否则照片永远进不了行程的照片 tab
     const tripId = await chooseTripForPhotos();
     if (tripId === null) return;
     setBusy(true);
@@ -481,10 +435,6 @@ function RecentMemory() {
       </View>
 
       {isBackendOutdated(q.error) ? (
-        /**
-         * 4040 = 后端没有 `/media/memories`（生产 10-22 版）。
-         * 不能落到下面的「回忆墙还空着」—— 那是在撒谎，用户会以为照片没了。
-         */
         <View className="card">
           <Text style={{ fontSize: 12.5, fontWeight: 600 }}>最近回忆暂不可用</Text>
           <Text className="muted" style={{ fontSize: 11.5, lineHeight: 1.7, marginTop: 4 }}>
@@ -513,7 +463,6 @@ function RecentMemory() {
           </View>
         </View>
       ) : (
-        // 横向滑动：一屏能瞥见下一张，暗示「还有更多旅行」
         <ScrollView scrollX className="memo-strip" enhanced showScrollbar={false}>
           <View className="memo-strip__track">
             {groups.map((g) => (
@@ -523,9 +472,7 @@ function RecentMemory() {
                 onClick={() =>
                   navigate(
                     g.kind === 'TRIP' && g.tripId !== null
-                      ? // 🔴 必须落 tab=photo：tab=memory 是「回忆快照」（要手动生成、不含照片），
-                        //    点进去只会看到「这场出行还没有生成回忆」，等于照片没了
-                        `/trips/${g.tripId}?tab=photo&readonly=1`
+                      ? `/trips/${g.tripId}?tab=photo&readonly=1`
                       : '/memory',
                   )
                 }

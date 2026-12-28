@@ -49,14 +49,14 @@ export function ItemsPage() {
   // 注定失败的请求（共享清单按家庭过滤，空 familyId 什么都拿不到）
   if (q.loading) {
     return (
-      <PageLayout title="物品清单" sub="常备物品：家庭一半，我的一半">
-        <Loading text="读取家庭…" />
+      <PageLayout title="物品清单" sub="常备物品：家庭与个人分开管理">
+        <Loading text="读取清单…" />
       </PageLayout>
     );
   }
 
   return (
-    <PageLayout title="物品清单" sub="常备物品：家庭一半，我的一半">
+    <PageLayout title="物品清单" sub="常备物品：家庭与个人分开管理">
       <ErrorBoundary
         fallback={(retry) => <ErrorBox message="物品清单加载遇到异常，请重试" onRetry={retry} />}
       >
@@ -80,7 +80,6 @@ function PersonalItemsSection({
   familyId: string;
   onFamilyResolved: () => void;
 }) {
-  const [mineOnly, setMineOnly] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('');
   const [localPhotos, setLocalPhotos] = useState<Record<string, string>>({});
 
@@ -99,8 +98,8 @@ function PersonalItemsSection({
   const [formErr, setFormErr] = useState('');
 
   const itemsQ = useAsync(
-    useCallback(() => api.listItems({ mineOnly }), [mineOnly]),
-    [mineOnly],
+    useCallback(() => api.listItems({ mineOnly: true }), []),
+    [],
   );
 
   Taro.useDidShow(() => {
@@ -285,19 +284,13 @@ function PersonalItemsSection({
 
   return (
     <View className="personal-items">
-      <SectionTitle icon="camera">我的物品库 · 仅自己可见（{items.length}）</SectionTitle>
+      <SectionTitle icon="camera">我的物品库（{items.length}）</SectionTitle>
 
       <View className="personal-items__toolbar">
         <View className="cl-toolbar__btn" onClick={openCreate}>
           <Icon name="plus" size={14} />
           <Text>记一件物品</Text>
         </View>
-        <Text
-          className={`chip chip--tiny ${!mineOnly ? 'chip--on' : 'chip--plain'}`}
-          onClick={() => setMineOnly((v) => !v)}
-        >
-          {mineOnly ? '只看自己的' : '含代管家人'}
-        </Text>
       </View>
 
       <View className="filter-bar filter-bar--compact" style={{ marginBottom: 10 }}>

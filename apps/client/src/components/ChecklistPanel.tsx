@@ -74,18 +74,12 @@ export function ChecklistPanel({ familyId }: { familyId: string }) {
         </Text>
         <Text className="cl-intro__text">
           {
-            '常备物品分两半：家庭常备全家可见、我的常备只有自己看得见。\n每一半里的条目按类型归类（证件 / 电子 / 衣物 / 洗护 / 药品 / 食品 / 母婴 / 其他）。'
+            '常备物品分为家庭常备与个人常备两类，方便按出行需要分开收纳。\n每类条目按类型归类（证件 / 电子 / 衣物 / 洗护 / 药品 / 食品 / 母婴 / 其他）。'
           }
         </Text>
       </View>
 
-      {/*
-        2026-10-27 反馈④（第二次）：此前把「我的常备物品」做成了第三段并列，
-        与「家庭清单 / 我的清单」平级 —— 用户的原话是「常备物品其实就应该包含
-        家庭清单和我的清单」。故层改为：**常备物品（上位）→ 家庭常备 / 我的常备（两半）**。
-        数据结构不变（同一张 checklist_template，scope 区分），只是不再有第二套模型。
-      */}
-      <SectionTitle icon="users">家庭常备 · 全家可见（{shared.length}）</SectionTitle>
+      <SectionTitle icon="users">家庭常备（{shared.length}）</SectionTitle>
       {shared.length === 0 ? (
         <Empty text="还没有家庭常备清单，下面新建一套" />
       ) : (
@@ -101,9 +95,9 @@ export function ChecklistPanel({ familyId }: { familyId: string }) {
         ))
       )}
 
-      <SectionTitle icon="user">我的常备 · 仅自己可见（{personal.length}）</SectionTitle>
+      <SectionTitle icon="user">个人常备（{personal.length}）</SectionTitle>
       {personal.length === 0 ? (
-        <Empty text="还没有私人常备清单，下面新建一套" />
+        <Empty text="还没有个人常备清单，下面新建一套" />
       ) : (
         personal.map((tpl) => (
           <TemplateCard
@@ -356,7 +350,7 @@ function TemplateCard({
         <View className="cl-card__title-wrap">
           <Text className="cl-card__name">{template.name}</Text>
           <Text className="cl-card__sub">
-            {template.scope === 'SHARED' ? '家庭共享' : '仅自己可见'} · {items.length} 项
+            {template.scope === 'SHARED' ? '家庭常备' : '个人常备'} · {items.length} 项
           </Text>
         </View>
         <Text className={`chev ${open ? 'rotate-180' : ''}`}>
@@ -777,26 +771,21 @@ function CreateTemplateForm({ familyId, onCreated }: { familyId: string; onCreat
       </View>
 
       <View className="field">
-        <Text className="field__label">清单范围</Text>
+        <Text className="field__label">清单分类</Text>
         <View className="filter-bar filter-bar--compact">
           <Text
             className={`chip ${scope === 'SHARED' ? 'chip--on' : 'chip--plain'}`}
             onClick={() => setScope('SHARED')}
           >
-            家庭共享
+            家庭常备
           </Text>
           <Text
             className={`chip ${scope === 'PERSONAL' ? 'chip--on' : 'chip--plain'}`}
             onClick={() => setScope('PERSONAL')}
           >
-            仅我自己
+            个人常备
           </Text>
         </View>
-        {scope === 'SHARED' && familyId === '' ? (
-          <Text className="muted" style={{ display: 'block', marginTop: 6 }}>
-            你还没有家庭；保存时会先自动建一个「我的家庭」，之后可在「我的」页邀请家人。
-          </Text>
-        ) : null}
       </View>
 
       <View className="field">

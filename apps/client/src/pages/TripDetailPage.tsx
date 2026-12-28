@@ -216,19 +216,16 @@ function TripDetailContent() {
    * 强行开启会把收件人带到报错页；朋友圈分享若要做，需先做单页模式的只读适配。
    */
   Taro.useShareAppMessage(() => ({
-    title: trip.data ? `${trip.data.trip.title} · 行程安排` : '来看看这场家庭出行',
+    title: trip.data ? `${trip.data.trip.title} · 行程安排` : '我的行程安排',
     path: `/pages/TripDetailPage?id=${tripId}`,
   }));
 
   /** 编辑行程（标题 / 起止日期 / 目的地）内联表单开关 */
   const [editingTrip, setEditingTrip] = useState(false);
-  /** 行程长图弹层（已结束行程的分享入口，2026-10-26 反馈第 4 条） */
+  /** 行程长图保存弹层 */
   const [posterOpen, setPosterOpen] = useState(false);
   /**
    * 本会话上传图片的本地临时路径（assetId → tempFilePath）。
-   * 提出到页面级而非表单内：表单提交后会被卸载，页面重拉数据时图片块只剩
-   * assetId，Mock/离线环境下 url 为空 → 靠这份映射让刚传的图立即显示，
-   * 不必等真实对象存储下发 URL（见 components/ItineraryContent 的降级链）。
    */
   const [localImages, setLocalImages] = useState<Record<string, string>>({});
   const rememberImage = useCallback((assetId: string, localPath: string) => {
@@ -253,24 +250,13 @@ function TripDetailContent() {
     [familyId],
   );
 
-  // 2026-10-26：邀请码/参与人搬到独立的「行程管理」页（TripManagePage），
-  // 带邀请码的加入卡片只在管理页/创建页生成 —— 避免详情页发出"看起来像邀请、
-  // 其实没码"的卡片（上一轮反馈 4 的同类坑）。
-  // 2026-11-19：详情页的转发卡片已恢复（见上方 useShareCard），但它指向详情页
-  // 自身、标题带行程名，语义是分享安排而非邀请加入，与上面的约束不冲突。
-
   if (trip.loading) return <Loading />;
   if (trip.error) return <ErrorBox message={trip.error} onRetry={trip.reload} />;
-  // 请求成功但没拿到行程（老后端返回空 data 等）→ 给错误态 + 重试，不在渲染期
-  // 解引用 undefined 把整页打挂（这是「白屏」而不是「错误提示」的典型来源）。
   if (!trip.data) return <ErrorBox message="行程没有加载出来，请重试" onRetry={trip.reload} />;
-  // 🆕 改用 getTripDetail：后端一直回 members，此前客户端只投影 trip，
-  //    导致「加入行程后看不到参与人」（反馈 2）。
   const detail = trip.data;
   const t = detail.trip;
   const tripMembers = detail.members ?? [];
 
-  // 2026-11-19：多对多改造 —— 列出本家庭所有未归档且尚未关联当前行程的心愿
   const candidateWishes = (familyWishesQ.data ?? []).filter(
     (w) => w.status !== 'ARCHIVED' && !(w.tripIds ?? []).includes(tripId),
   );
@@ -464,53 +450,16 @@ function TripDetailContent() {
             </View>
           ) : (
             <Text className="muted" style={{ fontSize: 12 }}>
-              暂无关联心愿{!ro ? '，可从家庭心愿池勾选加入' : ''}
+              暂无关联心愿{!ro ? '，可从心愿清单勾选加入' : ''}
             </Text>
           )}
         </View>
 
-        {/*
-          行程管理入口（2026-10-26 信息架构调整）：
-          邀请码与参与人不再各占一张卡，统一收进「行程管理」页；
-          这里只留一条可点的信息行，点整行进入管理页。
-        */}
-        <View className="trip__manage" onClick={() => navigate(`/trips/${tripId}/manage`)}>
-          <View className="trip__manage-main">
-            <Text className="trip__manage-count">
-              <Icon name="users" size={14} /> {tripMembers.length} 人同行
-            </Text>
-            <Text className="trip__manage-names">
-              {tripMembers
-                .slice(0, 4)
-                .map((m) => m.displayName)
-                .join('、')}
-              {tripMembers.length > 4 ? ' 等' : ''}
-            </Text>
-          </View>
-          <Text className="trip__manage-go">行程管理 ›</Text>
-        </View>
-
-        {/*
-          2026-11-19 需求变更：「无论行程是否完成，都可以分享长图」。
-          · 分享行程长图 = 常驻按钮，任何状态（含 DRAFT/PLANNED/ONGOING）都可见；
-          · 邀请同行人 = 只在未结束（!closed && !ended）时出现，仍遵守 2026-10-26
-            反馈第 4 条「结束的行程不招募同行者」。
-          两者不再二选一 —— 未结束行程既能邀请、也能分享计划长图。
-        */}
-        <View className="trip__ops">
+        <View className="trip__ops" style={{ marginTop: 10 }}>
           <View className="btn btn--ghost trip__op" onClick={() => setPosterOpen(true)}>
-            <Icon name="share" size={13} />
-            分享行程长图
+            <Icon name="download" size={13} />
+            保存行程长图
           </View>
-          {!closed && !ended ? (
-            <View
-              className="btn btn--ghost trip__op trip__op--accent"
-              onClick={() => navigate(`/trips/${tripId}/manage`)}
-            >
-              <Icon name="link" size={13} />
-              邀请同行人
-            </View>
-          ) : null}
           {!ro && (
             <View className="btn btn--ghost trip__op" onClick={() => setEditingTrip((v) => !v)}>
               <Icon name="edit" size={13} />
@@ -571,11 +520,6 @@ function TripDetailContent() {
         ))}
       </View>
 
-      {/*
-        tab 内容单独一层错误边界：某一 tab 渲染炸了（旧回忆快照缺字段等）只在这一块
-        显示「错误 + 重试」，页头与切换 tab 仍然可用，不会整页白屏。
-        key={tab}：切 tab 时自动重置上一次的错误态。
-      */}
       <ErrorBoundary
         key={tab}
         fallback={(retry) => <ErrorBox message="这一块内容没有加载出来，请重试" onRetry={retry} />}
@@ -615,11 +559,9 @@ function TripDetailContent() {
             familyId={t.familyId}
             readonly={contentRo}
             trip={t}
-            memberCount={tripMembers.length > 0 ? tripMembers.length : t.memberCount}
             onTripChanged={trip.reload}
           />
         )}
-        {/* 照片：任何状态都允许加/删（用户明确要求「已完成的行程只能添加或删除回忆照片」） */}
         {tab === 'photo' && <PhotoTab tripId={tripId} />}
         {tab === 'memory' && <MemoryTab tripId={tripId} tripTitle={t.title} readonly={ro} />}
       </ErrorBoundary>
@@ -633,7 +575,7 @@ function TripDetailContent() {
           <View className="sheet-mask" onClick={() => setWishSheetOpen(false)} />
           <View className="sheet">
             <View className="sheet__head">
-              <Text className="sheet__title">关联家庭心愿到本次行程</Text>
+              <Text className="sheet__title">关联心愿到本次行程</Text>
               <View className="sheet__close" onClick={() => setWishSheetOpen(false)}>
                 <Icon name="close" size={15} />
               </View>
@@ -641,7 +583,7 @@ function TripDetailContent() {
 
             <View style={{ maxHeight: 300, overflowY: 'auto', margin: '8px 0' }}>
               {candidateWishes.length === 0 ? (
-                <Empty text="家庭心愿池中暂无可关联的心愿" />
+                <Empty text="心愿清单中暂无可关联的心愿" />
               ) : (
                 candidateWishes.map((cw) => {
                   const isSelected = selectedWishIds.has(cw.id);
@@ -2217,13 +2159,13 @@ function ChecklistTab({
                   className={`chip chip--tiny ${scope === 'SHARED' ? 'chip--on' : 'chip--plain'}`}
                   onClick={() => setScope('SHARED')}
                 >
-                  全家可见
+                  家庭清单
                 </Text>
                 <Text
                   className={`chip chip--tiny ${scope === 'PERSONAL' ? 'chip--on' : 'chip--plain'}`}
                   onClick={() => setScope('PERSONAL')}
                 >
-                  仅我自己
+                  个人清单
                 </Text>
 
                 {draftPhoto !== null ? (
@@ -2471,7 +2413,7 @@ function TemplatePickerSheet({
                 <View className="pick-row__body">
                   <Text className="pick-row__title">{tpl.name}</Text>
                   <Text className="pick-row__sub">
-                    {tpl.scope === 'SHARED' ? '家庭共享' : '仅自己'} · {tpl.items.length} 项
+                    {tpl.scope === 'SHARED' ? '家庭常备' : '个人常备'} · {tpl.items.length} 项
                   </Text>
                 </View>
                 <Text className="pick-row__go">{busyId === tpl.id ? '引用中…' : '引用'}</Text>
@@ -2813,17 +2755,14 @@ function ExpenseTab({
   familyId,
   readonly = false,
   trip,
-  memberCount,
   onTripChanged,
 }: {
   tripId: string;
   familyId: string;
-  /** 回忆墙只读入口：隐藏记账/编辑/删除，仅查看汇总与明细 */
+  /** 只读入口：隐藏记账/编辑/删除，仅查看汇总与明细 */
   readonly?: boolean;
   /** 行程本体（取 budgetMinor 与 version —— 预算走 PATCH /trips/:id 的 CAS） */
   trip: Trip;
-  /** 本趟同行人数（优先取行程详情成员数，缺省回退 trip.memberCount 或 1） */
-  memberCount?: number;
   /** 预算保存成功后让外层重拉行程（version 会变，不重拉下次一定 409） */
   onTripChanged: () => void;
 }) {
@@ -2850,18 +2789,17 @@ function ExpenseTab({
     sum.reload();
   };
 
-  const maxMember = Math.max(...(s?.byMember ?? []).map((m) => Number(m.amountCny)), 1);
   const categoryCompare = buildCategoryCompare({
     byCategory: s?.byCategory ?? [],
     expenses: items,
     totalCny: s?.totalCny ?? '0',
-    memberCount: memberCount ?? trip.memberCount ?? 1,
+    memberCount: 1,
     budgetMinor: trip.budgetMinor ?? null,
   });
 
   return (
     <>
-      {/* 预算卡（2026-10-27 需求③：花销里没有记录预算的地方）*/}
+      {/* 预算卡 */}
       <BudgetCard
         tripId={tripId}
         budgetMinor={trip.budgetMinor ?? null}
@@ -2883,36 +2821,11 @@ function ExpenseTab({
           <Text className="money__cap">本次出行合计（人民币折算）</Text>
         </View>
 
-        {(s?.byMember ?? []).length > 0 && (
-          <>
-            <Text className="section-title" style={{ margin: '0 0 9px' }}>
-              按人
-            </Text>
-            <View className="bars">
-              {(s?.byMember ?? []).map((m) => (
-                <View className="bar__row" key={m.memberName}>
-                  <Text className="bar__name">{m.memberName}</Text>
-                  <View className="bar__track">
-                    <View
-                      className="bar__fill"
-                      style={{ width: `${(Number(m.amountCny) / maxMember) * 100}%` }}
-                    />
-                  </View>
-                  <Text className="bar__val">¥{m.amountCny}</Text>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
         {categoryCompare.rows.length > 0 && (
           <>
             <View className="row-between" style={{ margin: '16px 0 9px' }}>
               <Text className="section-title" style={{ margin: 0 }}>
                 按类目
-              </Text>
-              <Text className="muted" style={{ fontSize: 11.5 }}>
-                按 {categoryCompare.memberCount} 人均摊
               </Text>
             </View>
             <View className="exp-compare">
@@ -2921,7 +2834,6 @@ function ExpenseTab({
                 <Text className="exp-compare__col exp-compare__col--cnt">笔数</Text>
                 <Text className="exp-compare__col exp-compare__col--amt">金额</Text>
                 <Text className="exp-compare__col exp-compare__col--pct">占比</Text>
-                <Text className="exp-compare__col exp-compare__col--avg">人均</Text>
               </View>
               {categoryCompare.rows.map((row) => (
                 <View className="exp-compare__item" key={row.category}>
@@ -2940,9 +2852,6 @@ function ExpenseTab({
                     </Text>
                     <Text className="exp-compare__col exp-compare__col--pct">
                       {row.sharePercent.toFixed(1)}%
-                    </Text>
-                    <Text className="exp-compare__col exp-compare__col--avg">
-                      {formatCurrencyAmount(row.perPersonCny, 'CNY')}
                     </Text>
                   </View>
                   <View className="exp-compare__bar">
@@ -2963,9 +2872,6 @@ function ExpenseTab({
                 </Text>
                 <Text className="exp-compare__col exp-compare__col--pct">
                   {Number(categoryCompare.totalCny) > 0 ? '100%' : '0%'}
-                </Text>
-                <Text className="exp-compare__col exp-compare__col--avg">
-                  {formatCurrencyAmount(categoryCompare.totalPerPersonCny, 'CNY')}
                 </Text>
               </View>
             </View>
@@ -3002,7 +2908,7 @@ function ExpenseTab({
                     <View className="exp__body">
                       <Text className="exp__title">{e.title}</Text>
                       <Text className="exp__sub">
-                        {e.payerName} · {shortDate(e.spentAt)}
+                        {shortDate(e.spentAt)}
                         {e.category ? ` · ${e.category}` : ''}
                         {e.note ? ` · ${e.note}` : ''}
                       </Text>
@@ -3449,9 +3355,7 @@ function PhotoTab({ tripId }: { tripId: string }) {
     useCallback(() => api.listMedia({ tripId }), [tripId]),
     [tripId],
   );
-  /** 本会话上传的本地路径：assetId → tempFilePath */
   const [localPaths, setLocalPaths] = useState<Record<string, string>>({});
-  /** 远程图加载失败的 assetId 集合（域名不可达等）→ 降级占位，不破图 */
   const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -3510,7 +3414,6 @@ function PhotoTab({ tripId }: { tripId: string }) {
           <Text className="photo-cell__add-text">{busy ? '上传中…' : '上传照片'}</Text>
         </View>
         {photos.map((p) => {
-          // 三级降级：本会话本地路径 > 真后端持久 URL（未加载失败时）> 占位卡
           const src = localPaths[p.id] ?? (brokenUrls[p.id] ? '' : p.url);
           return (
             <View className="photo-cell" key={p.id}>
@@ -3519,7 +3422,6 @@ function PhotoTab({ tripId }: { tripId: string }) {
                   className="photo-cell__img"
                   src={src}
                   mode="aspectFill"
-                  // 点图看大图（与回忆墙同一套预览，可左右滑过本次行程的所有照片）
                   onClick={() =>
                     previewPhotos(
                       photos.map((x) => localPaths[x.id] ?? (brokenUrls[x.id] ? '' : x.url)),
@@ -3545,16 +3447,13 @@ function PhotoTab({ tripId }: { tripId: string }) {
       </View>
       {err !== '' && <ErrorBox message={err} onRetry={() => void upload()} />}
       <Text className="muted" style={{ fontSize: 11, marginTop: 10, lineHeight: 1.6 }}>
-        照片归档后仅家庭成员可见；原图位置信息（EXIF GPS）按隐私策略剥离。
+        照片仅用于个人行程归档留存；原图位置信息（EXIF GPS）按隐私策略剥离。
       </Text>
     </>
   );
 }
 
-/**
- * 回忆 tab —— 出行回忆快照（memory 域，只读 + 生成）
- * 幂等语义：同年 TRIP 回忆已存在则返回既有快照（created=false），不覆盖。
- */
+/** 回忆 tab —— 出行回忆快照（memory 域，只读 + 生成） */
 function MemoryTab({
   tripId,
   tripTitle,
@@ -3562,7 +3461,6 @@ function MemoryTab({
 }: {
   tripId: string;
   tripTitle: string;
-  /** 回忆墙只读入口：不生成回忆（写操作），仅查看已有快照 */
   readonly?: boolean;
 }) {
   const [gen, setGen] = useState<{
@@ -3578,7 +3476,6 @@ function MemoryTab({
     [],
   );
 
-  // 本页生成的快照优先；否则从列表按标题匹配（列表项只有摘要），再拉完整快照
   const detail = useAsync(
     useCallback(async (): Promise<MemorySnapshot | null> => {
       if (gen) return gen.snapshot;
@@ -3605,8 +3502,6 @@ function MemoryTab({
 
   if (list.loading || detail.loading) return <Loading />;
   if (list.error) return <ErrorBox message={list.error} onRetry={list.reload} />;
-  // 回忆列表拿到了、单篇快照却取失败：不能落成「还没有回忆」（会误导用户以为
-  // 回忆丢了），给错误态 + 重试。
   if (detail.error) return <ErrorBox message={detail.error} onRetry={detail.reload} />;
 
   const snap = detail.data ?? null;
@@ -3635,7 +3530,7 @@ function MemoryTab({
           <Text className="muted" style={{ fontSize: 12, lineHeight: 1.6, margin: '6px 0 12px' }}>
             {readonly
               ? '这场出行还没有生成回忆。'
-              : '出行结束后生成回忆，把成员、安排、花销汇总和照片数定格成一篇不可变的家庭档案。'}
+              : '出行结束后生成回忆，把安排、花销汇总和照片数定格成一篇不可变的个人旅行档案。'}
           </Text>
           {!readonly && (
             <View

@@ -49,13 +49,12 @@ import {
   formatConflictHint,
 } from '../utils/tripConflict';
 
-/** 年度备忘的本地存储 key（原型期不依赖后端；真后端可迁移为家庭备注字段） */
+/** 年度备忘的本地存储 key */
 const MEMO_KEY = 'family-trip-annual-memo';
 
 /** 心愿筛选项 */
 const WISH_FILTERS = [
   { key: 'all', label: '全部' },
-  { key: 'mine', label: '我的' },
   { key: 'open', label: '待规划' },
   { key: 'adopted', label: '已规划' },
   { key: 'done', label: '已实现' },
@@ -97,12 +96,8 @@ export function PlanPage() {
     useCallback(() => api.listWishes(), []),
     [],
   );
-  const familiesQ = useAsync(
-    useCallback(() => api.listFamilies(), []),
-    [],
-  );
 
-  // 2026-11-19：每次切回规划页刷新行程与心愿，确保删除行程后内嵌心愿池实时同步
+  // 每次切回规划页刷新行程与心愿
   const mountedRef = useRef(false);
   useDidShow(() => {
     if (!mountedRef.current) {
@@ -153,9 +148,7 @@ export function PlanPage() {
   if (wishesQ.error) return <ErrorBox message={wishesQ.error} onRetry={wishesQ.reload} />;
 
   const finished = yearTrips.filter((t) => t.status === 'FINISHED');
-
   const wishes = (wishesQ.data ?? []).filter((w) => w.status !== 'ARCHIVED');
-  const memberCount = familiesQ.data?.[0]?.memberCount ?? 0;
 
   return (
     <PageLayout title="年度规划" sub="把想去的地方，排进一年的行程里" badge={String(year)}>
@@ -184,7 +177,7 @@ export function PlanPage() {
         </View>
         <View className="stat">
           <Text className="stat__n">{finished.length}</Text>
-          <Text className="stat__cap">已实现</Text>
+          <Text className="stat__cap">已完成</Text>
         </View>
       </View>
 
@@ -263,10 +256,6 @@ export function PlanPage() {
                           <Icon name="calendar" size={13} />
                           {dateRange(t)}
                         </Text>
-                        <Text>
-                          <Icon name="users" size={13} />
-                          {t.memberCount ?? memberCount} 人同行
-                        </Text>
                       </View>
                     </View>
                     <StatusChip status={t.status} />
@@ -281,14 +270,14 @@ export function PlanPage() {
         </View>
       </View>
 
-      {/* ⑤ 心愿池内嵌 */}
+      {/* ⑤ 心愿清单内嵌 */}
       <View className="section-title">
-        心愿池
+        心愿清单
         <Text className="section-title__side" style={{ marginLeft: 8 }}>
           {year} 年 · {wishes.length} 条
         </Text>
         <Link to="/wishes" className="section-title__side" style={{ marginLeft: 'auto' }}>
-          去心愿池
+          全部心愿
           <Icon name="chevron-right" size={13} />
         </Link>
       </View>
@@ -334,7 +323,7 @@ function AnnualMemo({ year }: { year: number }) {
                 style={{ height: 40 }}
                 value={text}
                 onInput={(e) => setText(e.detail.value)}
-                placeholder="记下这一年的出行心愿…"
+                placeholder="记下这一年的出行计划…"
               />
               <View style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                 <View
@@ -354,7 +343,7 @@ function AnnualMemo({ year }: { year: number }) {
               </View>
             </View>
           ) : (
-            <Text className="memo__text">{text || '还没有写，记下这一年的出行心愿吧'}</Text>
+            <Text className="memo__text">{text || '还没有写，记下这一年的出行计划吧'}</Text>
           )}
         </View>
         {!editing && (
@@ -367,41 +356,15 @@ function AnnualMemo({ year }: { year: number }) {
   );
 }
 
-/**
- * 心愿池内嵌（规划页）—— 投票 + 筛选。
- * 注意：编辑态暂用只读展示 + 保存/取消（真输入需要 input 组件受控改造，
- * 本地备忘先行落地；契约未定义 createWish，新建心愿走 /wishes 完整池）。
- */
+/** 心愿清单内嵌（规划页）—— 筛选展示，不带多人投票 */
 function WishPoolInline({ filter, wishes }: { filter: WishFilter; wishes: Wish[] }) {
-  const [local, setLocal] = useState<Record<string, Wish>>({});
-
-  /**
-   * 投票（2026-10-27 修复）：服务端只回 `{ voteCount, votedByMe }`，不是整条 wish。
-   * 这处与首页、心愿池页是**三份重复实现**，同一个信封误读一起错了三遍 ——
-   * 正因为它只影响"点了没反应"，三处都没被注意到。
-   */
-  const onVote = async (wish: Wish) => {
-    try {
-      const r = await api.voteWish(wish.id);
-      setLocal((m) => {
-        const base = m[wish.id] ?? wish;
-        return { ...m, [wish.id]: { ...base, votes: r.votes, votedByMe: r.votedByMe } };
-      });
-    } catch (e: unknown) {
-      void Taro.showToast({ title: e instanceof Error ? e.message : '投票失败', icon: 'none' });
-    }
-  };
-
-  const list = wishes.map((w) => local[w.id] ?? w);
-  const shown = list
+  const shown = wishes
     .filter((w) => {
-      if (filter === 'mine') return w.votedByMe;
       if (filter === 'open') return w.status === 'OPEN';
       if (filter === 'adopted') return w.status === 'ADOPTED';
       if (filter === 'done') return w.status === 'DONE';
       return true;
     })
-    .sort((a, b) => b.votes - a.votes)
     .slice(0, 3);
 
   if (shown.length === 0) {
@@ -434,22 +397,13 @@ function WishPoolInline({ filter, wishes }: { filter: WishFilter; wishes: Wish[]
               </View>
             )}
           </View>
-          <View className={w.votedByMe ? 'vote vote--on' : 'vote'} onClick={() => void onVote(w)}>
-            <Icon name="heart" size={14} />
-            <Text className="vote__n">{w.votes}</Text>
-            <Text className="vote__cap">{w.votedByMe ? '已投' : '想去'}</Text>
-          </View>
         </View>
       ))}
     </View>
   );
 }
 
-/**
- * 年度回忆区块（memory 域 ANNUAL 快照）
- * 幂等：本年度回忆已存在则直接展示既有快照（created=false），不覆盖。
- * 加载失败/未生成时静默降级为「生成入口」，不阻塞主界面。
- */
+/** 年度回忆区块（memory 域 ANNUAL 快照） */
 function AnnualMemorySection({ year }: { year: number }) {
   const [gen, setGen] = useState<{ snapshot: MemorySnapshot; created: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -486,11 +440,6 @@ function AnnualMemorySection({ year }: { year: number }) {
 
   if (list.loading || detail.loading) return null;
 
-  /**
-   * 拉列表/详情失败时**不能**装成「本年度回忆还没生成」：
-   * 那样用户会对着一个其实查不到的档案点「生成」，再吃一次同样的错误。
-   * 这里改为就地显示失败原因 + 重试入口（不阻塞页面其他内容）。
-   */
   const loadError = list.error ?? detail.error;
   if (loadError !== undefined) {
     return (
@@ -521,7 +470,7 @@ function AnnualMemorySection({ year }: { year: number }) {
         <View className="card memory__empty">
           <Text className="memory__empty-title">{year} 年的回忆还没生成</Text>
           <Text className="muted" style={{ fontSize: 12, lineHeight: 1.6, margin: '6px 0 12px' }}>
-            年底一键生成本年度回忆：全年行程、花销汇总、照片数，定格成不可变的家庭档案。
+            年底一键生成本年度回忆：全年行程、花销汇总、照片数，定格成不可变的个人旅行档案。
           </Text>
           <View
             className={busy ? 'add-row__btn add-row__btn--off' : 'add-row__btn'}

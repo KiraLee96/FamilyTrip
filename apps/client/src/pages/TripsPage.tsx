@@ -164,13 +164,6 @@ function TripCard({ trip, hint, label }: { trip: Trip; hint?: boolean; label?: s
               <Icon name="calendar" size={13} />
               {dateRange(trip)}
             </Text>
-            {/* 同行人数：用后端给的 memberCount（本趟人数）。拿不到就不显示，不拿家庭人数顶替 */}
-            {trip.memberCount !== undefined && (
-              <Text>
-                <Icon name="users" size={13} />
-                {trip.memberCount} 人同行
-              </Text>
-            )}
           </View>
         </View>
         {/* 展示状态而非原始 status：日期过了但还没归档的行程，也要显示「已完成」 */}

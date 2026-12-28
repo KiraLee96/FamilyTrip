@@ -34,7 +34,6 @@ export function MemoryCard({
    * （memberNames / byCategory 等）。旧快照缺字段时直接 `.length` / `Object.keys`
    * 会在 render 期抛错 → 整页白屏。这里统一兜成空，缺字段只是信息少一点。
    */
-  const memberNames = snapshot.trip?.memberNames ?? [];
   const byCategory = snapshot.expenseSummary?.byCategory ?? {};
 
   return (
@@ -53,10 +52,7 @@ export function MemoryCard({
         <View className="memory__trip">
           <Text className="memory__trip-title">{snapshot.trip.title}</Text>
           <Text className="memory__trip-sub">
-            {shortDate(snapshot.trip.startDate ?? '')} – {shortDate(snapshot.trip.endDate ?? '')} ·{' '}
-            {memberNames.length > 0
-              ? memberNames.join('、')
-              : `${snapshot.trip.memberCount ?? 0} 人`}
+            {shortDate(snapshot.trip.startDate ?? '')} – {shortDate(snapshot.trip.endDate ?? '')}
           </Text>
         </View>
       )}

@@ -18,7 +18,7 @@ import type { Wish } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
-import { NoFamilyHint, SectionTitle } from '../components/shared';
+import { SectionTitle } from '../components/shared';
 import { useAsync } from '../hooks/useAsync';
 import { useShareCard } from '../hooks/useShareCard';
 import { navigate } from '../nav';
@@ -26,7 +26,7 @@ import { PRESET_WISH_TAGS, normalizeWishTags } from '../utils/wishTags';
 
 const WISH_POOL_FILTERS = [
   { key: 'all', label: '全部' },
-  { key: 'open', label: '待投票' },
+  { key: 'open', label: '待规划' },
   { key: 'adopted', label: '已成行' },
   { key: 'done', label: '已实现' },
   { key: 'archived', label: '暂不去' },
@@ -106,22 +106,6 @@ export function WishPoolPage(): ReactElement {
     () => normalizeWishTags([...PRESET_WISH_TAGS, ...wishTags]),
     [wishTags],
   );
-
-  const onVote = useCallback(async (wish: Wish) => {
-    if (wish.status === 'ARCHIVED') {
-      void Taro.showToast({ title: '放回心愿池后就能继续投票啦', icon: 'none' });
-      return;
-    }
-    try {
-      const r = await api.voteWish(wish.id);
-      setLocal((m) => {
-        const base = m[wish.id] ?? wish;
-        return { ...m, [wish.id]: { ...base, votes: r.votes, votedByMe: r.votedByMe } };
-      });
-    } catch (e: unknown) {
-      void Taro.showToast({ title: e instanceof Error ? e.message : '投票失败', icon: 'none' });
-    }
-  }, []);
 
   const resetWishForm = (): void => {
     setEditingWish(null);
@@ -232,7 +216,7 @@ export function WishPoolPage(): ReactElement {
       resetWishForm();
       if (familyId === undefined) setFamilyId(target);
       else q.reload();
-      void Taro.showToast({ title: '已放进心愿池', icon: 'success' });
+      void Taro.showToast({ title: '已加入心愿清单', icon: 'success' });
     } catch (e: unknown) {
       setWishErr(e instanceof Error ? e.message : '提交失败，请重试');
     } finally {
@@ -288,12 +272,11 @@ export function WishPoolPage(): ReactElement {
   if (q.error) return <ErrorBox message={q.error} onRetry={q.reload} />;
 
   const list = (q.data ?? []).map((w) => local[w.id] ?? w);
-  const open = list.filter((w) => w.status === 'OPEN').sort((a, b) => b.votes - a.votes);
+  const open = list.filter((w) => w.status === 'OPEN');
   const adopted = list.filter((w) => w.status === 'ADOPTED');
   const done = list.filter((w) => w.status === 'DONE');
   const archived = list.filter((w) => w.status === 'ARCHIVED');
   const activeCount = open.length + adopted.length + done.length;
-  const topWish = open[0];
 
   const renderWishList = (items: Wish[]): ReactElement => (
     <View className="card card--flush">
@@ -303,32 +286,28 @@ export function WishPoolPage(): ReactElement {
           wish={w}
           busy={busyWishId === w.id}
           tripTitleMap={tripTitleMap}
-          onVote={(x) => void onVote(x)}
           onPromote={(x) => void onPromoteToTrip(x)}
           onEdit={openEditWish}
           onMarkDone={(x) => void onChangeStatus(x, 'DONE', '已标为实现')}
           onArchive={(x) => void onChangeStatus(x, 'ARCHIVED', '已放到暂不去')}
-          onRestore={(x) => void onChangeStatus(x, 'OPEN', '已放回心愿池')}
+          onRestore={(x) => void onChangeStatus(x, 'OPEN', '已放回心愿清单')}
         />
       ))}
     </View>
   );
 
   return (
-    <PageLayout title="心愿池" sub="全家投票，票高的先安排">
-      {(families.data ?? []).length === 0 ? <NoFamilyHint /> : null}
+    <PageLayout title="心愿清单" sub="记下想去的地方，随时安排进日程">
       <View className="card row-between">
         <View>
-          <Text style={{ fontSize: 13.5, fontWeight: 600 }}>
-            {families.data?.[0]?.name ?? '我的家庭'}
-          </Text>
+          <Text style={{ fontSize: 13.5, fontWeight: 600 }}>我的心愿清单</Text>
           <Text className="muted" style={{ marginTop: 2 }}>
-            共 {activeCount} 条心愿 · 待投票 {open.length} 条 · 已实现 {done.length} 条
+            共 {activeCount} 条心愿 · 待规划 {open.length} 条 · 已实现 {done.length} 条
           </Text>
         </View>
         <View className="btn" onClick={openCreateWish}>
           <Icon name="plus" size={15} />
-          提心愿
+          记心愿
         </View>
       </View>
 
@@ -358,33 +337,14 @@ export function WishPoolPage(): ReactElement {
             </>
           )}
 
-          <SectionTitle icon="heart">待投票（按热度）</SectionTitle>
-          {open.length === 0 ? <Empty text="还没有待投票的心愿" /> : renderWishList(open)}
+          <SectionTitle icon="heart">待规划</SectionTitle>
+          {open.length === 0 ? <Empty text="还没有待规划的心愿" /> : renderWishList(open)}
 
           {done.length > 0 && (
             <>
               <SectionTitle icon="check">已实现</SectionTitle>
               {renderWishList(done)}
             </>
-          )}
-
-          {topWish ? (
-            <View style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
-              <View
-                className="btn btn--ghost"
-                style={{ fontSize: 13, padding: '6px 14px', borderRadius: 16 }}
-                onClick={() => void onPromoteToTrip(topWish)}
-              >
-                <Icon name="route" size={14} />
-                <Text style={{ marginLeft: 4 }}>
-                  将票数最高（{topWish.title}）直接转为行程草稿 ›
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <Text className="muted" style={{ textAlign: 'center', marginTop: 14 }}>
-              票数最高的一条，可以直接转成行程草稿
-            </Text>
           )}
 
           {archived.length > 0 && (
@@ -404,8 +364,8 @@ export function WishPoolPage(): ReactElement {
 
       {filter === 'open' && (
         <>
-          <SectionTitle icon="heart">待投票（按热度）</SectionTitle>
-          {open.length === 0 ? <Empty text="还没有待投票的心愿" /> : renderWishList(open)}
+          <SectionTitle icon="heart">待规划</SectionTitle>
+          {open.length === 0 ? <Empty text="还没有待规划的心愿" /> : renderWishList(open)}
         </>
       )}
 
@@ -541,7 +501,7 @@ export function WishPoolPage(): ReactElement {
                     : '保存修改'
                   : wishBusy
                     ? '提交中…'
-                    : '放进心愿池'}
+                    : '加入心愿清单'}
               </View>
             </View>
           </View>
@@ -555,7 +515,6 @@ function WishRow({
   wish,
   busy,
   tripTitleMap,
-  onVote,
   onPromote,
   onEdit,
   onMarkDone,
@@ -565,7 +524,6 @@ function WishRow({
   wish: Wish;
   busy: boolean;
   tripTitleMap: Map<string, string>;
-  onVote: (wish: Wish) => void;
   onPromote: (wish: Wish) => void;
   onEdit: (wish: Wish) => void;
   onMarkDone: (wish: Wish) => void;
@@ -656,7 +614,7 @@ function WishRow({
               className={`wish__op wish__op--primary${opBusyClass}`}
               onClick={busy ? undefined : () => onRestore(wish)}
             >
-              放回心愿池
+              放回心愿清单
             </Text>
           )}
           {wish.status !== 'ARCHIVED' ? (
@@ -671,21 +629,10 @@ function WishRow({
               className={`wish__op wish__op--primary${opBusyClass}`}
               onClick={busy ? undefined : () => onRestore(wish)}
             >
-              重新放回心愿池
+              重新放回心愿清单
             </Text>
           )}
         </View>
-      </View>
-      <View
-        className={wish.votedByMe && wish.status !== 'ARCHIVED' ? 'vote vote--on' : 'vote'}
-        style={wish.status === 'ARCHIVED' ? { opacity: 0.55 } : undefined}
-        onClick={() => onVote(wish)}
-      >
-        <Icon name="heart" size={17} />
-        <Text className="vote__n">{wish.votes}</Text>
-        <Text className="vote__cap">
-          {wish.status === 'ARCHIVED' ? '已归档' : wish.votedByMe ? '已投' : '投票'}
-        </Text>
       </View>
     </View>
   );

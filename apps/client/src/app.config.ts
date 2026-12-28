@@ -27,10 +27,7 @@ export default {
     'pages/MemoryPage',
     'pages/WishPoolPage',
     'pages/TripDetailPage',
-    'pages/TripManagePage',
     'pages/TripCreatePage',
-    'pages/JoinFamilyPage',
-    'pages/JoinTripPage',
   ],
   /**
    * 隐私接口声明（微信强制）。
