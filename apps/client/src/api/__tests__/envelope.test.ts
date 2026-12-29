@@ -160,3 +160,34 @@ describe('行程更新信封（PATCH → {trip,updatedAt}）', () => {
     expect(trip.destinations).toEqual([{ name: '西安' }]);
   });
 });
+
+describe('清单列表投影 · 过滤 LOCKED_PRIVATE 占位对象', () => {
+  beforeEach(() => {
+    requestSpy.mockReset();
+  });
+
+  it('listChecklist 与 listTripChecklist 应过滤 type === LOCKED_PRIVATE 的隐私占位项', async () => {
+    const rawRows = [
+      {
+        id: 'c1',
+        tripId: 't1',
+        scope: 'SHARED',
+        name: '预订往返车票',
+        checked: false,
+        kind: 'TODO',
+      },
+      { id: 'c-locked', tripId: 't1', scope: 'PERSONAL', type: 'LOCKED_PRIVATE' },
+      { id: 'c2', tripId: 't1', scope: 'PERSONAL', name: '身份证', checked: true, kind: 'PACK' },
+    ];
+
+    respondWith({ code: 0, message: 'ok', data: rawRows });
+    respondWith({ code: 0, message: 'ok', data: rawRows });
+    const api = createHttpClient();
+
+    const listAll = await api.listChecklist();
+    expect(listAll.map((i) => i.id)).toEqual(['c1', 'c2']);
+
+    const listTrip = await api.listTripChecklist('t1');
+    expect(listTrip.map((i) => i.id)).toEqual(['c1', 'c2']);
+  });
+});

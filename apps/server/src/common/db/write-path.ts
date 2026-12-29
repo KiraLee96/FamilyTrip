@@ -23,7 +23,13 @@ export interface TxClient {
   /** 插入一行 */
   insert(model: string, data: Record<string, unknown>): Promise<void>;
   /** 更新（CAS 场景由调用方构造 where） */
-  update(model: string, where: Record<string, unknown>, data: Record<string, unknown>): Promise<number>;
+  update(
+    model: string,
+    where: Record<string, unknown>,
+    data: Record<string, unknown>,
+  ): Promise<number>;
+  /** 按条件物理删除行，返回受影响行数 */
+  deleteMany(model: string, where: Record<string, unknown>): Promise<number>;
 }
 
 /** 审计行（与 prisma AuditLog 对应） */

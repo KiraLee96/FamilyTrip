@@ -12,7 +12,7 @@ const idInput = z
 export const createOutfitSchema = z.object({
   familyId: idInput,
   name: z.string().min(1, '穿搭名称不能为空').max(64),
-  note: z.string().max(512).optional(),
+  note: z.string().max(256).optional(),
   /** 关联到某次出行（可选，用于「这次带什么衣服」） */
   tripId: idInput.optional(),
   ownerId: idInput.optional(),
@@ -24,14 +24,21 @@ export type CreateOutfitInput = z.infer<typeof createOutfitSchema>;
 
 export const updateOutfitSchema = z
   .object({
-    version: z.coerce.number().int().min(0),
+    version: z.coerce.number().int().min(0).default(0),
     name: z.string().min(1).max(64).optional(),
-    note: z.string().max(512).nullable().optional(),
+    note: z.string().max(256).nullable().optional(),
     tripId: idInput.nullable().optional(),
     /** 传了则整体替换搭配明细（全量覆盖语义） */
     itemIds: z.array(idInput).max(100).optional(),
   })
-  .refine((v) => Object.keys(v).length > 1, { message: '没有需要更新的字段' });
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.note !== undefined ||
+      v.tripId !== undefined ||
+      v.itemIds !== undefined,
+    { message: '没有需要更新的字段' },
+  );
 
 export type UpdateOutfitInput = z.infer<typeof updateOutfitSchema>;
 

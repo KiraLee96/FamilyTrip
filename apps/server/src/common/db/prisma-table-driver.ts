@@ -153,7 +153,9 @@ function toPrismaWhere(where: Where | undefined): Record<string, unknown> {
 }
 
 /** `TableDriver.orderBy`（数组套对象）→ Prisma `orderBy`（数组套对象，同构） */
-function toPrismaOrderBy(orderBy: OrderBy | undefined): Record<string, 'asc' | 'desc'>[] | undefined {
+function toPrismaOrderBy(
+  orderBy: OrderBy | undefined,
+): Record<string, 'asc' | 'desc'>[] | undefined {
   if (orderBy === undefined || orderBy.length === 0) return undefined;
   return orderBy.map((clause) => ({ ...clause }));
 }
@@ -169,7 +171,11 @@ interface ModelDelegate {
   create(args: { data: Record<string, unknown> }): Promise<unknown>;
   findFirst(args: Record<string, unknown>): Promise<unknown>;
   findMany(args: Record<string, unknown>): Promise<unknown[]>;
-  updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+  updateMany(args: {
+    where: Record<string, unknown>;
+    data: Record<string, unknown>;
+  }): Promise<{ count: number }>;
+  deleteMany(args: { where: Record<string, unknown> }): Promise<{ count: number }>;
   count(args: Record<string, unknown>): Promise<number>;
 }
 
@@ -254,6 +260,14 @@ function driverOver(client: PrismaClientLike, modelNames?: readonly string[]): T
       return result.count;
     },
 
+    async deleteMany(model: string, where: Where): Promise<number> {
+      const d = guarded(model);
+      const result = await d.deleteMany({
+        where: toPrismaWhere(where),
+      });
+      return result.count;
+    },
+
     // ── 读 ────────────────────────────────────────────────
     async findUnique(model: string, where: Where): Promise<Row | null> {
       const d = guarded(model);
@@ -322,6 +336,10 @@ export class PrismaTableDriver implements TableDriver, DriverTxRunner {
 
   update(model: string, where: Where, data: Row): Promise<number> {
     return driverOver(this.client, this.modelNames).update(model, where, data);
+  }
+
+  deleteMany(model: string, where: Where): Promise<number> {
+    return driverOver(this.client, this.modelNames).deleteMany(model, where);
   }
 
   findUnique(model: string, where: Where): Promise<Row | null> {

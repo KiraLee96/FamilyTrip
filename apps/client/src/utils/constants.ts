@@ -190,11 +190,15 @@ export function tripNights(startDate?: string | null, endDate?: string | null): 
 export interface DefaultChecklistSeed {
   title: string;
   scope: 'SHARED' | 'PERSONAL';
+  kind: 'TODO' | 'PACK';
+  category?: string;
 }
 
 /**
  * 新建行程后自动播种的默认清单项（反馈 #5：清单不能默认沿用上一个行程）。
- * 覆盖「往返票 → 住宿 → 证件 → 充电」四件每次出行都绕不开的事。
+ * 覆盖「往返票 → 住宿 → 证件 → 充电」四件每次出行都绕不开的事：
+ *   - 往返票 / 住宿属于行前要办的事（TODO / 家庭共享）
+ *   - 证件 / 充电设备属于个人随身物品（PACK / 个人携带，并预置分类）
  * 住宿项按行程天数算出实际晚数（无日期时为通用文案）。
  */
 export function defaultChecklistFor(
@@ -203,9 +207,9 @@ export function defaultChecklistFor(
 ): DefaultChecklistSeed[] {
   const nights = tripNights(startDate, endDate);
   return [
-    { title: '预订往返机票 / 车票', scope: 'SHARED' },
-    { title: nights > 0 ? `预订住宿（${nights} 晚）` : '预订住宿', scope: 'SHARED' },
-    { title: '整理证件（身份证 / 护照）', scope: 'PERSONAL' },
-    { title: '充电设备（充电宝 + 数据线）', scope: 'PERSONAL' },
+    { title: '预订往返机票 / 车票', scope: 'SHARED', kind: 'TODO' },
+    { title: nights > 0 ? `预订住宿（${nights} 晚）` : '预订住宿', scope: 'SHARED', kind: 'TODO' },
+    { title: '整理证件（身份证 / 护照）', scope: 'PERSONAL', kind: 'PACK', category: '证件' },
+    { title: '充电设备（充电宝 + 数据线）', scope: 'PERSONAL', kind: 'PACK', category: '电子' },
   ];
 }

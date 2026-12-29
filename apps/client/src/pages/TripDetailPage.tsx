@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { Image, Input, Map, Picker, Text, Textarea, View } from '@tarojs/components';
+import { Image, Input, Map, Picker, Text, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import { Link } from '../nav/Link';
 import { navigate, useRouteParams } from '../nav';
@@ -20,11 +20,9 @@ import type {
   ChecklistTemplate,
   Destination,
   Expense,
-  ItineraryBlock,
   ItineraryItem,
   MemoryArchive,
   MemorySnapshot,
-  TransportMode,
   Trip,
   Wish,
 } from '../api/types';
@@ -34,9 +32,11 @@ import { BookingPanel } from '../components/BookingPanel';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Icon, TRANSPORT_ICON } from '../components/Icon';
 import { ItineraryContent } from '../components/ItineraryContent';
+import { ItineraryEditorSheet } from '../components/ItineraryEditorSheet';
 import { MemoryCard } from '../components/MemoryCard';
 import { OutfitPanel } from '../components/OutfitPanel';
 import { TripReminderSection } from '../components/ReminderPanel';
+import { TripMemoryStudio } from '../components/TripMemoryStudio';
 import { TripPosterSheet } from '../components/TripPosterSheet';
 import { Empty, ErrorBox, Loading } from '../components/Loading';
 import { PageLayout } from '../components/PageLayout';
@@ -77,17 +77,8 @@ import {
 } from '../utils/constants';
 import { groupPackItemsByTemplate } from '../utils/checklistGroup';
 import { guessItemCategory } from '../utils/itemCategory';
-import { describeChooseLocationFailure, runLocationPicker } from '../utils/locationPicker';
 import { previewPhotos } from '../utils/preview';
 import { pickAndUploadItemPhoto, pickAndUploadPhotos } from '../utils/upload';
-import {
-  MAX_BATCH_SLOTS,
-  cleanItineraryBlocks,
-  draftTimeText,
-  draftToCreateInput,
-  nextSlotDefaults,
-  type ItineraryDraft,
-} from '../utils/itineraryBatch';
 
 type Tab = 'itinerary' | 'checklist' | 'booking' | 'expense' | 'photo' | 'memory';
 
@@ -107,12 +98,6 @@ function todayStr(): string {
   const pad = (n: number): string => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-
-/**
- * 安排正文块上限 —— 与派发单 D-2026-10-15-01 的后端校验口径一致（≤20）。
- * 前端先拦一次是为了给出即时反馈，服务端仍会独立校验（不信任客户端）。
- */
-const MAX_BLOCKS = 20;
 
 /** 删除行程（二次确认后调用；服务端 DELETE /trips/:id 早已存在） */
 function removeTrip(tripId: string, title: string, onDone: () => void): void {
@@ -530,6 +515,7 @@ function TripDetailContent() {
             familyId={t.familyId}
             defaultDate={t.startDate ?? undefined}
             startDate={t.startDate ?? undefined}
+            endDate={t.endDate ?? undefined}
             destination={t.destinations?.[0]?.name}
             localImages={localImages}
             onImageUploaded={rememberImage}
@@ -562,8 +548,10 @@ function TripDetailContent() {
             onTripChanged={trip.reload}
           />
         )}
-        {tab === 'photo' && <PhotoTab tripId={tripId} />}
-        {tab === 'memory' && <MemoryTab tripId={tripId} tripTitle={t.title} readonly={ro} />}
+        {tab === 'photo' && <PhotoTab tripId={tripId} onImageUploaded={rememberImage} />}
+        {tab === 'memory' && (
+          <MemoryTab tripId={tripId} tripTitle={t.title} readonly={ro} localImages={localImages} />
+        )}
       </ErrorBoundary>
 
       {posterOpen && (
@@ -972,6 +960,7 @@ function ItineraryTab({
   familyId,
   defaultDate,
   startDate,
+  endDate,
   destination,
   localImages,
   onImageUploaded,
@@ -982,6 +971,8 @@ function ItineraryTab({
   defaultDate?: string;
   /** 行程起始日期：每条安排的天数按它和自身日期计算，不按添加顺序 */
   startDate?: string;
+  /** 行程结束日期：用于在添加/编辑弹层里展开每一天的快捷切换胶囊 */
+  endDate?: string;
   /** 行程目的地（首个），无坐标标记时用来把地图视野落到该城市 */
   destination?: string;
   /** 本会话上传图片的本地路径（assetId → tempFilePath），透传给卡片渲染 */
@@ -994,8 +985,9 @@ function ItineraryTab({
     useCallback(() => api.listItineraries(tripId), [tripId]),
     [tripId],
   );
-  const [mode, setMode] = useState<'idle' | 'add'>('idle');
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editor, setEditor] = useState<
+    null | { kind: 'add'; date: string } | { kind: 'edit'; item: ItineraryItem }
+  >(null);
   /** 地图控件加载失败时降级为坐标列表（H5 / 异常环境） */
   const [mapFailed, setMapFailed] = useState(false);
 
@@ -1124,713 +1116,110 @@ function ItineraryTab({
                 <Text className="day__date">
                   （{shortDate(d)}）{weekday(d)} · {dayItems.length} 项安排
                 </Text>
+                {!readonly && (
+                  <View className="day__add" onClick={() => setEditor({ kind: 'add', date: d })}>
+                    <Text className="day__add-text">＋ 加一条</Text>
+                  </View>
+                )}
               </View>
               <View className="tl">
-                {dayItems.map((it) =>
-                  editingId === it.id ? (
-                    <ItineraryForm
-                      key={it.id}
-                      tripId={tripId}
-                      familyId={familyId}
-                      defaultDate={d}
-                      item={it}
-                      localImages={localImages}
-                      onImageUploaded={onImageUploaded}
-                      onDone={() => {
-                        setEditingId(null);
-                        q.reload();
-                      }}
-                      onCancel={() => setEditingId(null)}
-                    />
-                  ) : (
-                    <View className="tl__card" key={it.id}>
-                      <View className="tl__card-head">
-                        {timeText(it) !== '' && <Text className="tl__time">{timeText(it)}</Text>}
-                        <Text className="tl__title">{it.title}</Text>
-                        {!readonly && (
-                          <View className="tl__ops">
-                            <View className="icon-btn" onClick={() => setEditingId(it.id)}>
-                              <Icon name="edit" size={14} />
-                            </View>
-                            <View
-                              className="icon-btn icon-btn--danger"
-                              onClick={() => removeItinerary(it.id, it.title, q.reload)}
-                            >
-                              <Icon name="trash" size={14} />
-                            </View>
+                {dayItems.map((it) => (
+                  <View className="tl__card" key={it.id}>
+                    <View className="tl__card-head">
+                      {timeText(it) !== '' && <Text className="tl__time">{timeText(it)}</Text>}
+                      <Text className="tl__title">{it.title}</Text>
+                      {!readonly && (
+                        <View className="tl__ops">
+                          <View
+                            className="icon-btn"
+                            onClick={() => setEditor({ kind: 'edit', item: it })}
+                          >
+                            <Icon name="edit" size={14} />
                           </View>
-                        )}
-                      </View>
-                      {it.transport && (
-                        <View className="tl__meta">
-                          <Text className="tl__transport">
-                            <Icon name={TRANSPORT_ICON[it.transport]} size={13} />
-                            {TRANSPORT_LABEL[it.transport]}
-                          </Text>
+                          <View
+                            className="icon-btn icon-btn--danger"
+                            onClick={() => removeItinerary(it.id, it.title, q.reload)}
+                          >
+                            <Icon name="trash" size={14} />
+                          </View>
                         </View>
                       )}
-                      {it.location && (
-                        <View className="tl__loc">
-                          <Icon name="map-pin" size={12} />
-                          <Text className="tl__loc-text">{it.location}</Text>
-                          {it.lat !== undefined && it.lng !== undefined ? (
-                            <Text className="tl__coord">已标记</Text>
-                          ) : null}
-                        </View>
-                      )}
-                      {/* 老数据（只有 note、无 blocks）沿用旧样式；有 blocks 时由组件统一渲染 */}
-                      {it.note !== undefined && it.note !== '' && it.blocks === undefined && (
-                        <Text className="tl__note">{it.note}</Text>
-                      )}
-                      {/* 正文块（富文本/图片混排）；老数据只有 note 时由组件内部兜底为单段 */}
-                      <ItineraryContent
-                        blocks={it.blocks}
-                        fallbackText={it.note}
-                        localImagePaths={localImages}
-                      />
                     </View>
-                  ),
-                )}
+                    {it.transport && (
+                      <View className="tl__meta">
+                        <Text className="tl__transport">
+                          <Icon name={TRANSPORT_ICON[it.transport]} size={13} />
+                          {TRANSPORT_LABEL[it.transport]}
+                        </Text>
+                      </View>
+                    )}
+                    {it.location && (
+                      <View className="tl__loc">
+                        <Icon name="map-pin" size={12} />
+                        <Text className="tl__loc-text">{it.location}</Text>
+                        {it.lat !== undefined && it.lng !== undefined ? (
+                          <Text className="tl__coord">已标记</Text>
+                        ) : null}
+                      </View>
+                    )}
+                    {/* 老数据（只有 note、无 blocks）沿用旧样式；有 blocks 时由组件统一渲染 */}
+                    {it.note !== undefined && it.note !== '' && it.blocks === undefined && (
+                      <Text className="tl__note">{it.note}</Text>
+                    )}
+                    {/* 正文块（富文本/图片混排）；老数据只有 note 时由组件内部兜底为单段 */}
+                    <ItineraryContent
+                      blocks={it.blocks}
+                      fallbackText={it.note}
+                      localImagePaths={localImages}
+                    />
+                  </View>
+                ))}
               </View>
             </View>
           );
         })
       )}
 
-      {readonly ? null : mode === 'add' ? (
-        <ItineraryForm
-          tripId={tripId}
-          familyId={familyId}
-          defaultDate={dates[dates.length - 1] ?? defaultDate ?? todayStr()}
-          localImages={localImages}
-          onImageUploaded={onImageUploaded}
-          onDone={() => {
-            setMode('idle');
-            q.reload();
-          }}
-          onCancel={() => {
-            setMode('idle');
-            // 批量保存是逐条提交的：中途失败/取消时已经有条目落库，重拉一次避免列表看着像没保存
-            q.reload();
-          }}
-        />
-      ) : (
-        <View className="add-bar" onClick={() => setMode('add')}>
+      {readonly ? null : (
+        <View
+          className="add-bar"
+          onClick={() =>
+            setEditor({
+              kind: 'add',
+              date: dates[dates.length - 1] ?? defaultDate ?? todayStr(),
+            })
+          }
+        >
           <Icon name="plus" size={16} />
           <Text className="add-bar__text">添加安排</Text>
         </View>
       )}
+
+      {!readonly && editor !== null && (
+        <ItineraryEditorSheet
+          key={editor.kind === 'edit' ? `edit-${editor.item.id}` : `add-${editor.date}`}
+          tripId={tripId}
+          familyId={familyId}
+          tripStartDate={startDate}
+          tripEndDate={endDate}
+          existingDates={dates}
+          defaultDate={editor.kind === 'edit' ? editor.item.date : editor.date}
+          item={editor.kind === 'edit' ? editor.item : undefined}
+          localImages={localImages}
+          onImageUploaded={onImageUploaded}
+          onDone={() => {
+            setEditor(null);
+            q.reload();
+          }}
+          onCancel={() => {
+            const wasAdd = editor.kind === 'add';
+            setEditor(null);
+            // 批量保存是逐条提交的：中途失败/取消时可能有条目已落库，重拉一次同步列表
+            if (wasAdd) q.reload();
+          }}
+        />
+      )}
     </>
-  );
-}
-
-/**
- * 图片块缩略图（编辑态）—— 与卡片渲染同一条降级链：
- * 本会话本地路径 > 服务端 url > 占位图（Mock 无对象存储时走占位，不破图）。
- */
-function BlockThumb({
-  assetId,
-  url,
-  paths,
-}: {
-  assetId?: string;
-  url?: string;
-  paths: Record<string, string>;
-}) {
-  const src = (assetId !== undefined ? paths[assetId] : undefined) ?? url ?? '';
-  return src !== '' ? (
-    <Image className="blk-edit__thumb" src={src} mode="aspectFill" />
-  ) : (
-    <View className="blk-edit__thumb blk-edit__thumb--ph">
-      <Icon name="camera" size={18} />
-    </View>
-  );
-}
-
-/** 新增 / 编辑安排表单（同一份表单，编辑态传入 item 预填） */
-function ItineraryForm({
-  tripId,
-  familyId,
-  defaultDate,
-  item,
-  localImages,
-  onImageUploaded,
-  onDone,
-  onCancel,
-}: {
-  tripId: string;
-  familyId: string;
-  defaultDate: string;
-  item?: ItineraryItem;
-  /** 本会话已上传图片的本地路径（assetId → tempFilePath），用于缩略图即时预览 */
-  localImages: Record<string, string>;
-  onImageUploaded: (assetId: string, localPath: string) => void;
-  onDone: () => void;
-  onCancel: () => void;
-}) {
-  const [title, setTitle] = useState(item?.title ?? '');
-  const [date, setDate] = useState(item?.date ?? defaultDate);
-  const [time, setTime] = useState(item?.startTime ?? '09:00');
-  const [endTime, setEndTime] = useState(item?.endTime ?? '');
-  const [location, setLocation] = useState(item?.location ?? '');
-  const [note, setNote] = useState(item?.note ?? '');
-  const [transport, setTransport] = useState<TransportMode | ''>(item?.transport ?? '');
-  const [lat, setLat] = useState<number | undefined>(item?.lat);
-  const [lng, setLng] = useState<number | undefined>(item?.lng);
-  /**
-   * 正文块（富文本/图片）—— 整体替换语义：提交时全量下发，传空数组即清空。
-   * 编辑态从 item.blocks 预填；图片块的本地预览路径由页面级 localImages 承载，
-   * 这里只维护结构（assetId + 图注），避免表单卸载后丢失渲染能力。
-   */
-  const [blocks, setBlocks] = useState<ItineraryBlock[]>(item?.blocks ?? []);
-  const [uploading, setUploading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  const pickLocation = useCallback(async () => {
-    const result = await runLocationPicker({
-      isWeapp: IS_WEAPP,
-      // 基础库 2.32.3+ 才有隐私授权 API；老版本跳过，由 chooseLocation 自行弹授权
-      isPrivacyApiAvailable: () => typeof Taro.requirePrivacyAuthorize === 'function',
-      requirePrivacyAuthorize: () =>
-        new Promise<void>((resolve, reject) => {
-          Taro.requirePrivacyAuthorize({
-            success: () => resolve(),
-            fail: (e) => reject(new Error(e.errMsg)),
-          });
-        }),
-      getSetting: async () => {
-        const res = await Taro.getSetting();
-        return { authSetting: { 'scope.userLocation': res.authSetting['scope.userLocation'] } };
-      },
-      authorize: (scope) => Taro.authorize({ scope }),
-      chooseLocation: async () => {
-        const res = await Taro.chooseLocation({});
-        return { name: res.name, latitude: res.latitude, longitude: res.longitude };
-      },
-    });
-
-    if (result.ok) {
-      if (result.name !== '') setLocation(result.name);
-      setLat(result.lat);
-      setLng(result.lng);
-      return;
-    }
-    // 用户取消不打扰；其余按真实失败原因给可行动提示，不再一律谎报「环境不支持」
-    const hint = describeChooseLocationFailure(result.kind, result.errMsg);
-    if (hint !== '') void Taro.showToast({ title: hint, icon: 'none' });
-  }, []);
-
-  // ---- 正文块编辑（增 / 删 / 改 / 上下移）----
-
-  const addTextBlock = (type: 'text' | 'quote' | 'code'): void => {
-    if (blocks.length >= MAX_BLOCKS) {
-      void Taro.showToast({ title: `正文块最多 ${MAX_BLOCKS} 个`, icon: 'none' });
-      return;
-    }
-    setBlocks((prev) => [...prev, { type, text: '' }]);
-  };
-
-  const addLinkBlock = (): void => {
-    if (blocks.length >= MAX_BLOCKS) {
-      void Taro.showToast({ title: `正文块最多 ${MAX_BLOCKS} 个`, icon: 'none' });
-      return;
-    }
-    setBlocks((prev) => [...prev, { type: 'link', text: '', url: '' }]);
-  };
-
-  /** 选图并上传 → 追加图片块（资产登记走 media 域两段式，与照片 tab 同一条链路） */
-  const addImageBlock = useCallback(async () => {
-    if (blocks.length >= MAX_BLOCKS) {
-      void Taro.showToast({ title: `正文块最多 ${MAX_BLOCKS} 个`, icon: 'none' });
-      return;
-    }
-    setUploading(true);
-    try {
-      const added = await pickAndUploadPhotos(tripId);
-      for (const p of added) {
-        onImageUploaded(p.asset.id, p.localPath);
-      }
-      setBlocks((prev) => [
-        ...prev,
-        ...added.map((p): ItineraryBlock => ({ type: 'image', assetId: p.asset.id })),
-      ]);
-    } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : '图片上传失败，请重试');
-    } finally {
-      setUploading(false);
-    }
-  }, [blocks.length, tripId, onImageUploaded]);
-
-  const setBlockText = (idx: number, text: string): void => {
-    setBlocks((prev) => prev.map((b, i) => (i === idx && b.type !== 'image' ? { ...b, text } : b)));
-  };
-
-  const setBlockUrl = (idx: number, url: string): void => {
-    setBlocks((prev) => prev.map((b, i) => (i === idx && b.type === 'link' ? { ...b, url } : b)));
-  };
-
-  const setBlockCaption = (idx: number, caption: string): void => {
-    setBlocks((prev) =>
-      prev.map((b, i) => (i === idx && b.type === 'image' ? { ...b, caption } : b)),
-    );
-  };
-
-  const removeBlock = (idx: number): void => {
-    setBlocks((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  /** 上下移：块顺序就是卡片上的阅读顺序，用户需要能把「注意事项」提到图片前面 */
-  const moveBlock = (idx: number, dir: -1 | 1): void => {
-    setBlocks((prev) => {
-      const to = idx + dir;
-      if (to < 0 || to >= prev.length) return prev;
-      const next = [...prev];
-      const a = next[idx];
-      const b = next[to];
-      if (a === undefined || b === undefined) return prev;
-      next[idx] = b;
-      next[to] = a;
-      return next;
-    });
-  };
-
-  /**
-   * 本次待保存的草稿（「一次录入多条」的核心状态）。
-   * 只在新增态使用；编辑态没有它，逻辑仍是单条 CAS 更新。
-   */
-  const [pending, setPending] = useState<ItineraryDraft[]>([]);
-
-  /** 把当前表单字段收成一份草稿（正文块原样保留，真正提交时再清洗） */
-  const makeDraft = useCallback(
-    (): ItineraryDraft => ({
-      title: title.trim(),
-      date,
-      time,
-      endTime,
-      location,
-      note,
-      transport,
-      lat,
-      lng,
-      blocks,
-    }),
-    [title, date, time, endTime, location, note, transport, lat, lng, blocks],
-  );
-
-  /** 保存失败时把某条草稿放回表单，用户改完可以继续重试，不丢已填内容 */
-  const applyDraft = useCallback((d: ItineraryDraft) => {
-    setTitle(d.title);
-    setDate(d.date);
-    setTime(d.time);
-    setEndTime(d.endTime);
-    setLocation(d.location);
-    setNote(d.note);
-    setTransport(d.transport);
-    setLat(d.lat);
-    setLng(d.lng);
-    setBlocks(d.blocks);
-  }, []);
-
-  /**
-   * 把当前这条加入「本次一起保存」，表单清空并顺势带出下一条的默认日期/开始时间。
-   * 不立刻请求接口 —— 最后只点一次保存，才是反馈要的「一次保存」。
-   */
-  const stageCurrent = useCallback(() => {
-    if (title.trim() === '') {
-      setErr('先填标题，再加入本次保存');
-      return;
-    }
-    if (pending.length >= MAX_BATCH_SLOTS) {
-      void Taro.showToast({ title: `一次最多保存 ${MAX_BATCH_SLOTS} 条安排`, icon: 'none' });
-      return;
-    }
-    const draft = makeDraft();
-    setPending((prev) => [...prev, draft]);
-    const next = nextSlotDefaults(draft);
-    setTitle('');
-    setDate(next.date);
-    setTime(next.time);
-    setEndTime('');
-    setLocation('');
-    setNote('');
-    setTransport('');
-    setLat(undefined);
-    setLng(undefined);
-    setBlocks([]);
-    setErr('');
-  }, [title, pending.length, makeDraft]);
-
-  /** 待保存条数：暂存列表 + 当前表单（填了标题才算一条） */
-  const unsavedCount = pending.length + (title.trim() !== '' ? 1 : 0);
-
-  /** 放弃本次添加（有未保存内容时先确认，避免暂存的草稿悄悄丢掉） */
-  const cancel = useCallback(() => {
-    if (item !== undefined || unsavedCount === 0) {
-      onCancel();
-      return;
-    }
-    void Taro.showModal({
-      title: '放弃这次添加？',
-      content: `还有 ${unsavedCount} 条安排没保存。`,
-      confirmText: '放弃',
-      confirmColor: '#e5484d',
-    }).then((res) => {
-      if (res.confirm) onCancel();
-    });
-  }, [item, unsavedCount, onCancel]);
-
-  const submit = useCallback(async () => {
-    const finalBlocks = cleanItineraryBlocks(blocks);
-
-    // 编辑态：保持原有单条 CAS 更新
-    if (item) {
-      if (title.trim() === '') {
-        setErr('安排标题不能为空');
-        return;
-      }
-      const startAt = `${date}T${time}`;
-      // endAt 与服务端 endAt 对齐（纯加法字段）；空串 = 清除结束时间
-      const endAt = endTime === '' ? '' : `${date}T${endTime}`;
-      setBusy(true);
-      setErr('');
-      try {
-        await api.updateItineraryItem(item.id, {
-          version: item.version,
-          title: title.trim(),
-          startAt,
-          endAt: endAt === '' ? null : endAt,
-          location: location.trim() === '' ? null : location.trim(),
-          note: note.trim() === '' ? null : note.trim(),
-          // 有正文块时以块为准；全部删空则显式传 [] 清除（老后端忽略未知键，安全）
-          blocks: finalBlocks,
-          lat: lat ?? null,
-          lng: lng ?? null,
-          transport: transport === '' ? null : transport,
-        });
-        onDone();
-      } catch (e: unknown) {
-        setErr(e instanceof Error ? e.message : '保存失败');
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-
-    // 新增态：暂存草稿 + 当前表单（当前表单填了标题才算一条）
-    const drafts = [...pending, ...(title.trim() !== '' ? [makeDraft()] : [])];
-    if (drafts.length === 0) {
-      setErr('安排标题不能为空');
-      return;
-    }
-    if (drafts.length > MAX_BATCH_SLOTS) {
-      setErr(`一次最多保存 ${MAX_BATCH_SLOTS} 条安排`);
-      return;
-    }
-
-    setBusy(true);
-    setErr('');
-    let saved = 0;
-    try {
-      for (const draft of drafts) {
-        await api.createItineraryItem(draftToCreateInput(draft, tripId, familyId));
-        saved += 1;
-      }
-      onDone();
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : '保存失败';
-      // 已成功的条目不重复提交；失败的那条放回表单，其余留在待保存列表里
-      const failed = drafts[saved];
-      if (failed !== undefined) applyDraft(failed);
-      setPending(drafts.slice(saved + 1));
-      setErr(
-        saved > 0
-          ? `已保存 ${saved} 条，第 ${saved + 1} 条失败：${msg}。剩下的安排还在，改好后再点保存。`
-          : `保存失败：${msg}`,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, [
-    title,
-    date,
-    time,
-    endTime,
-    location,
-    note,
-    transport,
-    lat,
-    lng,
-    blocks,
-    item,
-    tripId,
-    familyId,
-    pending,
-    makeDraft,
-    applyDraft,
-    onDone,
-  ]);
-
-  return (
-    <View className="card">
-      <View className="card__head">
-        <Text className="card__title">{item ? '编辑安排' : '添加安排'}</Text>
-        <Text className="card__more" onClick={cancel}>
-          取消
-        </Text>
-      </View>
-
-      <View className="field">
-        <Text className="field__label">标题</Text>
-        <Input
-          className="input"
-          value={title}
-          onInput={(e) => setTitle(e.detail.value)}
-          placeholder="如：崂山一日游"
-        />
-      </View>
-
-      <View className="row-between" style={{ gap: 8 }}>
-        <View className="field" style={{ flex: 1.15 }}>
-          <Text className="field__label">日期</Text>
-          <Picker mode="date" value={date} onChange={(e) => setDate(String(e.detail.value))}>
-            <View className="picker-row">
-              <Text className="picker-row__val">{date}</Text>
-            </View>
-          </Picker>
-        </View>
-        <View className="field" style={{ flex: 1 }}>
-          <Text className="field__label">开始</Text>
-          <Picker mode="time" value={time} onChange={(e) => setTime(String(e.detail.value))}>
-            <View className="picker-row">
-              <Text className="picker-row__val">{time}</Text>
-            </View>
-          </Picker>
-        </View>
-        <View className="field" style={{ flex: 1 }}>
-          <Text className="field__label">结束（选填）</Text>
-          <Picker
-            mode="time"
-            value={endTime === '' ? time : endTime}
-            onChange={(e) => setEndTime(String(e.detail.value))}
-          >
-            <View className="picker-row">
-              <Text
-                className={
-                  endTime === '' ? 'picker-row__val picker-row__val--empty' : 'picker-row__val'
-                }
-              >
-                {endTime === '' ? '未设置' : endTime}
-              </Text>
-            </View>
-          </Picker>
-        </View>
-      </View>
-      {endTime !== '' && (
-        <Text className="coord-line__clear" style={{ marginTop: 2 }} onClick={() => setEndTime('')}>
-          清除结束时间
-        </Text>
-      )}
-
-      <View className="field">
-        <Text className="field__label">地点</Text>
-        <View className="add-row" style={{ marginTop: 0 }}>
-          <Input
-            className="add-row__input"
-            value={location}
-            onInput={(e) => setLocation(e.detail.value)}
-            placeholder="地点名称"
-          />
-          <View className="add-row__btn" onClick={() => void pickLocation()}>
-            <Icon name="map-pin" size={14} />
-          </View>
-        </View>
-        {lat !== undefined && lng !== undefined ? (
-          <View className="coord-line">
-            <Text className="coord-line__text">
-              已标记 {lat.toFixed(4)}, {lng.toFixed(4)}
-            </Text>
-            <Text
-              className="coord-line__clear"
-              onClick={() => {
-                setLat(undefined);
-                setLng(undefined);
-              }}
-            >
-              清除标记
-            </Text>
-          </View>
-        ) : null}
-      </View>
-
-      <View className="field">
-        <Text className="field__label">交通方式</Text>
-        <View className="filter-bar filter-bar--compact">
-          {TRANSPORT_MODES.map((m) => (
-            <Text
-              key={m}
-              className={`chip ${transport === m ? 'chip--on' : 'chip--plain'}`}
-              onClick={() => setTransport(transport === m ? '' : m)}
-            >
-              <Icon name={TRANSPORT_ICON[m]} size={13} />
-              {TRANSPORT_LABEL[m]}
-            </Text>
-          ))}
-        </View>
-      </View>
-
-      <View className="field">
-        <Text className="field__label">备注</Text>
-        <Input
-          className="input"
-          value={note}
-          onInput={(e) => setNote(e.detail.value)}
-          placeholder="如：带足水和防晒"
-        />
-      </View>
-
-      {/* 正文块编辑器：卡片正文从「一行备注」升级为可混排的块列表（参考截图形态） */}
-      <View className="field">
-        <Text className="field__label">
-          卡片正文（{blocks.length}/{MAX_BLOCKS}）
-        </Text>
-        {blocks.length === 0 && (
-          <Text className="muted" style={{ fontSize: 11.5, lineHeight: 1.6 }}>
-            可加段落、灰底引用、等宽代码（车次/地址）、外链与图片，按添加顺序显示在卡片里。
-          </Text>
-        )}
-        {blocks.map((b, idx) => (
-          <View className="blk-edit" key={`bk-${idx}`}>
-            <View className="blk-edit__bar">
-              <Text className="blk-edit__kind">
-                {b.type === 'text'
-                  ? '段落'
-                  : b.type === 'quote'
-                    ? '引用'
-                    : b.type === 'code'
-                      ? '代码'
-                      : b.type === 'link'
-                        ? '链接'
-                        : '图片'}
-              </Text>
-              <View className="blk-edit__ops">
-                <View className="icon-btn" onClick={() => moveBlock(idx, -1)}>
-                  <Text className="blk-edit__arrow">↑</Text>
-                </View>
-                <View className="icon-btn" onClick={() => moveBlock(idx, 1)}>
-                  <Text className="blk-edit__arrow">↓</Text>
-                </View>
-                <View className="icon-btn icon-btn--danger" onClick={() => removeBlock(idx)}>
-                  <Icon name="close" size={13} />
-                </View>
-              </View>
-            </View>
-
-            {b.type === 'image' ? (
-              <View className="blk-edit__img-row">
-                <BlockThumb assetId={b.assetId} url={b.url} paths={localImages} />
-                <Input
-                  className="add-row__input"
-                  value={b.caption ?? ''}
-                  onInput={(e) => setBlockCaption(idx, e.detail.value)}
-                  placeholder="图注（选填）"
-                />
-              </View>
-            ) : (
-              <Textarea
-                className="textarea"
-                value={b.text}
-                maxlength={b.type === 'code' ? 500 : 2000}
-                autoHeight
-                onInput={(e) => setBlockText(idx, e.detail.value)}
-                placeholder={
-                  b.type === 'quote'
-                    ? '引用内容，如注意事项'
-                    : b.type === 'code'
-                      ? '逐字核对的内容，如航班号 / 地址'
-                      : '段落内容'
-                }
-              />
-            )}
-
-            {b.type === 'link' && (
-              <Input
-                className="input"
-                value={b.url}
-                onInput={(e) => setBlockUrl(idx, e.detail.value)}
-                placeholder="https:// 开头的链接"
-              />
-            )}
-          </View>
-        ))}
-        <View className="block-adder">
-          {(
-            [
-              ['text', '段落'],
-              ['quote', '引用'],
-              ['code', '代码'],
-            ] as Array<['text' | 'quote' | 'code', string]>
-          ).map(([k, label]) => (
-            <Text key={k} className="chip chip--plain" onClick={() => addTextBlock(k)}>
-              ＋{label}
-            </Text>
-          ))}
-          <Text className="chip chip--plain" onClick={addLinkBlock}>
-            ＋链接
-          </Text>
-          <Text
-            className={uploading ? 'chip chip--plain chip--busy' : 'chip chip--plain'}
-            onClick={uploading ? undefined : () => void addImageBlock()}
-          >
-            {uploading ? '上传中…' : '＋图片'}
-          </Text>
-        </View>
-      </View>
-
-      {pending.length > 0 && (
-        <View className="batch">
-          <Text className="batch__title">本次一起保存（{pending.length} 条）</Text>
-          {pending.map((d, idx) => (
-            <View className="batch__row" key={`${idx}-${d.date}-${d.time}-${d.title}`}>
-              <View className="batch__body">
-                <Text className="batch__time">{draftTimeText(d)}</Text>
-                <Text className="batch__name">{d.title}</Text>
-              </View>
-              <View
-                className="icon-btn icon-btn--danger"
-                onClick={() => setPending((prev) => prev.filter((_, i) => i !== idx))}
-              >
-                <Icon name="close" size={13} />
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {!item && (
-        <View
-          className={busy ? 'add-bar batch__disabled' : 'add-bar'}
-          onClick={busy ? undefined : stageCurrent}
-        >
-          <Icon name="plus" size={16} />
-          <Text className="add-bar__text">加入本次保存，再加一条</Text>
-        </View>
-      )}
-
-      {err ? <Text className="form-error">{err}</Text> : null}
-      <View
-        className={`btn btn--block ${busy ? 'btn--busy' : ''}`}
-        onClick={busy ? undefined : () => void submit()}
-      >
-        {busy
-          ? '保存中…'
-          : item
-            ? '保存修改'
-            : pending.length > 0
-              ? `一次保存 ${unsavedCount} 条安排`
-              : '添加'}
-      </View>
-    </View>
   );
 }
 
@@ -3350,7 +2739,13 @@ function removeExpense(id: string, title: string, onDone: () => void): void {
  *    所以这里保留入口 + 把 403 翻成人话，而不是把按钮藏起来假装不支持。
  *    后端放开归属见派发单 D-2026-10-26-02 P0-2。
  */
-function PhotoTab({ tripId }: { tripId: string }) {
+function PhotoTab({
+  tripId,
+  onImageUploaded,
+}: {
+  tripId: string;
+  onImageUploaded?: (assetId: string, localPath: string) => void;
+}) {
   const q = useAsync(
     useCallback(() => api.listMedia({ tripId }), [tripId]),
     [tripId],
@@ -3372,7 +2767,10 @@ function PhotoTab({ tripId }: { tripId: string }) {
       const added = await pickAndUploadPhotos(tripId);
       setLocalPaths((m) => {
         const next = { ...m };
-        for (const p of added) next[p.asset.id] = p.localPath;
+        for (const p of added) {
+          next[p.asset.id] = p.localPath;
+          onImageUploaded?.(p.asset.id, p.localPath);
+        }
         return next;
       });
       q.reload();
@@ -3453,15 +2851,17 @@ function PhotoTab({ tripId }: { tripId: string }) {
   );
 }
 
-/** 回忆 tab —— 出行回忆快照（memory 域，只读 + 生成） */
+/** 回忆 tab —— 上方「旅行回忆制作台」（路线图+照片画册长图），下方保留不可变归档快照 */
 function MemoryTab({
   tripId,
   tripTitle,
   readonly = false,
+  localImages,
 }: {
   tripId: string;
   tripTitle: string;
   readonly?: boolean;
+  localImages?: Record<string, string>;
 }) {
   const [gen, setGen] = useState<{
     memory: MemoryArchive;
@@ -3500,15 +2900,24 @@ function MemoryTab({
     }
   };
 
-  if (list.loading || detail.loading) return <Loading />;
-  if (list.error) return <ErrorBox message={list.error} onRetry={list.reload} />;
-  if (detail.error) return <ErrorBox message={detail.error} onRetry={detail.reload} />;
-
   const snap = detail.data ?? null;
 
   return (
     <>
-      {snap ? (
+      <TripMemoryStudio
+        tripId={tripId}
+        tripTitle={tripTitle}
+        readonly={readonly}
+        localImages={localImages}
+      />
+
+      {list.loading || detail.loading ? (
+        <Loading text="正在读取归档档案…" />
+      ) : list.error ? (
+        <ErrorBox message={list.error} onRetry={list.reload} />
+      ) : detail.error ? (
+        <ErrorBox message={detail.error} onRetry={detail.reload} />
+      ) : snap ? (
         <>
           <MemoryCard
             snapshot={snap}
@@ -3526,11 +2935,11 @@ function MemoryTab({
         </>
       ) : (
         <View className="card memory__empty">
-          <Text className="memory__empty-title">还没有回忆</Text>
+          <Text className="memory__empty-title">还没有归档档案</Text>
           <Text className="muted" style={{ fontSize: 12, lineHeight: 1.6, margin: '6px 0 12px' }}>
             {readonly
-              ? '这场出行还没有生成回忆。'
-              : '出行结束后生成回忆，把安排、花销汇总和照片数定格成一篇不可变的个人旅行档案。'}
+              ? '这场出行还没有生成归档档案。'
+              : '出行结束后可额外保存一份不可变的个人旅行档案，记录安排、花销汇总和照片数。'}
           </Text>
           {!readonly && (
             <View
@@ -3540,7 +2949,7 @@ function MemoryTab({
               }}
             >
               <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: 550 }}>
-                {busy ? '生成中…' : '生成本次出行回忆'}
+                {busy ? '生成中…' : '保存个人归档档案'}
               </Text>
             </View>
           )}

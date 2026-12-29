@@ -1398,12 +1398,13 @@ export function createHttpClient(): ApiClient {
       await requestVoid('DELETE', `/itineraries/${id}`);
     },
     listChecklist: async (scope) => {
-      // checklist 域直接回裸数组（不套 items），逐行投影取 title/done 别名
+      // checklist 域直接回裸数组（不套 items），逐行投影取 title/done 别名；
+      // 过滤掉服务端 D5 隐私占位对象 LOCKED_PRIVATE，避免渲染成空白复选框
       const rows = await request<Array<Record<string, unknown>>>(
         'GET',
         `/checklists/items${scope ? `?scope=${scope}` : ''}`,
       );
-      return rows.map(toChecklistItem);
+      return rows.filter((r) => r['type'] !== 'LOCKED_PRIVATE').map(toChecklistItem);
     },
     // 后端现已对齐 mock：直接回裸 ChecklistItem（不再包裹 { item }）
     createChecklistItem: async (input) => {
@@ -1427,12 +1428,13 @@ export function createHttpClient(): ApiClient {
       return toChecklistItem(r);
     },
     listTripChecklist: async (tripId, scope) => {
-      // checklist 域直接回裸数组（不套 items）；必须带 tripId，否则跨行程全量返回
+      // checklist 域直接回裸数组（不套 items）；必须带 tripId，否则跨行程全量返回；
+      // 过滤掉服务端 D5 隐私占位对象 LOCKED_PRIVATE
       const rows = await request<Array<Record<string, unknown>>>(
         'GET',
         `/checklists/items?tripId=${tripId}${scope ? `&scope=${scope}` : ''}`,
       );
-      return rows.map(toChecklistItem);
+      return rows.filter((r) => r['type'] !== 'LOCKED_PRIVATE').map(toChecklistItem);
     },
     deleteChecklistItem: async (id) => {
       await requestVoid('DELETE', `/checklists/items/${id}`);

@@ -49,6 +49,7 @@ function makeFakePrisma(
   opts: {
     rows?: unknown[];
     updateCount?: number;
+    deleteCount?: number;
     nowValue?: Date;
     txRows?: unknown[];
     models?: readonly string[];
@@ -92,6 +93,10 @@ function makeFakePrisma(
         updateMany: (args: unknown) => {
           record('updateMany', args);
           return Promise.resolve({ count: opts.updateCount ?? 1 });
+        },
+        deleteMany: (args: unknown) => {
+          record('deleteMany', args);
+          return Promise.resolve({ count: opts.deleteCount ?? 1 });
         },
         count: (args: unknown) => {
           record('count', args);
@@ -450,7 +455,7 @@ describe('PrismaTableDriver · dbNow 取 DB 时钟', () => {
   it('$queryRaw 无返回行时抛错（不静默回退应用时钟）', async () => {
     const fake = makeFakePrisma({ models: ['item'] });
     // 覆盖 $queryRaw 返回空数组
-    (fake.prisma)['$queryRaw'] = () => Promise.resolve([]);
+    fake.prisma['$queryRaw'] = () => Promise.resolve([]);
 
     await expect(asDriver(fake).dbNow()).rejects.toThrow(/未返回任何行/);
   });
@@ -530,8 +535,8 @@ describe('PrismaTableDriver · 模型名守卫', () => {
   it('构造时自动推导已知模型清单（排除 $ / _ 前缀）', async () => {
     const fake = makeFakePrisma({ models: ['item', 'booking'] });
     // 混入 Prisma 的内部属性，验证被正确排除
-    (fake.prisma)['_engine'] = {};
-    (fake.prisma)['$connect'] = () => Promise.resolve();
+    fake.prisma['_engine'] = {};
+    fake.prisma['$connect'] = () => Promise.resolve();
 
     const driver = new PrismaTableDriver(fake.prisma as never);
     // 下划线前缀的内部属性不在白名单里 → 命中守卫
@@ -558,5 +563,51 @@ describe('PrismaTableDriver · dump 不实现（设计决定）', () => {
     const fake = makeFakePrisma();
     const driver = new PrismaTableDriver(fake.prisma as never);
     expect('dump' in driver).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// deleteMany
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('PrismaTableDriver · deleteMany', () => {
+  it('翻译 where 并调用 Prisma deleteMany，返回 count', async () => {
+    const fake = makeFakePrisma({ deleteCount: 3, models: ['outfitItem'] });
+    const driver = asDriver(fake);
+
+    const affected = await driver.deleteMany('outfitItem', { outfitId: 42n });
+    expect(affected).toBe(3);
+
+    const call = fake.calls.find((c) => c.method === 'deleteMany');
+    expect(call).toBeDefined();
+    expect(call!.args).toEqual({ where: { outfitId: 42n } });
+  });
+
+  it('数组 where 翻译为 { in: [...] }', async () => {
+    const fake = makeFakePrisma({ deleteCount: 2, models: ['outfitItem'] });
+    const affected = await asDriver(fake).deleteMany('outfitItem', { outfitId: [1n, 2n] });
+
+    expect(affected).toBe(2);
+    const call = fake.calls.find((c) => c.method === 'deleteMany');
+    expect(call!.args).toEqual({ where: { outfitId: { in: [1n, 2n] } } });
+  });
+
+  it('非法 where 在调用 Prisma deleteMany 前抛错', async () => {
+    const fake = makeFakePrisma({ models: ['outfitItem'] });
+    await expect(
+      asDriver(fake).deleteMany('outfitItem', { outfitId: { startsWith: '1' } }),
+    ).rejects.toThrow(/无法识别的对象取值/);
+    expect(fake.calls.some((c) => c.method === 'deleteMany')).toBe(false);
+  });
+
+  it('run() 事务内 deleteMany 复用 tx 客户端', async () => {
+    const fake = makeFakePrisma({ deleteCount: 2, models: ['outfitItem'] });
+    const driver = new PrismaTableDriver(fake.prisma as never);
+
+    const affected = await driver.run((tx) => tx.deleteMany('outfitItem', { outfitId: 10n }));
+    expect(affected).toBe(2);
+    const deleteCalls = fake.seenBy.filter((s) => s.call.method === 'deleteMany');
+    expect(deleteCalls).toHaveLength(1);
+    expect(deleteCalls[0]!.client).toBe('tx');
   });
 });

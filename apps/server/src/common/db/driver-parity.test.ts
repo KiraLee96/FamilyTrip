@@ -69,7 +69,8 @@ function eq(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === null || b === null || a === undefined || b === undefined) return false;
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
-  if (typeof a === 'bigint' || typeof b === 'bigint') return toComparableKey(a) === toComparableKey(b);
+  if (typeof a === 'bigint' || typeof b === 'bigint')
+    return toComparableKey(a) === toComparableKey(b);
   return false;
 }
 
@@ -115,7 +116,9 @@ function fakePrismaOver(db: Db, nowValue: Date): Record<string, unknown> {
       return Promise.resolve(rows[0] === undefined ? null : rows[0]);
     },
     findMany: ({ where, orderBy, take, skip }: Record<string, unknown>) => {
-      let rows = (db[model] ?? []).filter((r) => rowMatchesPrisma(r, where as Record<string, unknown>));
+      let rows = (db[model] ?? []).filter((r) =>
+        rowMatchesPrisma(r, where as Record<string, unknown>),
+      );
       const ob = orderBy as Array<Record<string, 'asc' | 'desc'>> | undefined;
       if (ob !== undefined && ob.length > 0) {
         rows = [...rows].sort((a, b) => {
@@ -139,6 +142,20 @@ function fakePrismaOver(db: Db, nowValue: Date): Record<string, unknown> {
         for (const [k, v] of Object.entries(data)) if (k !== 'id') row[k] = v;
         count += 1;
       }
+      return Promise.resolve({ count });
+    },
+    deleteMany: ({ where }: { where: Record<string, unknown> }) => {
+      const table = db[model] ?? [];
+      const remaining: Row[] = [];
+      let count = 0;
+      for (const row of table) {
+        if (rowMatchesPrisma(row, where)) {
+          count += 1;
+        } else {
+          remaining.push(row);
+        }
+      }
+      db[model] = remaining;
       return Promise.resolve({ count });
     },
     count: ({ where }: { where: Record<string, unknown> }) =>
@@ -172,10 +189,34 @@ const SEED: Db = {
     { id: 4n, familyId: 20n, title: '已删', status: 'OPEN', deletedAt: NOW, createdBy: 200n },
   ],
   changeLog: [
-    { id: 1n, entityType: 'wish', familyId: 10n, tripId: null, changedAt: new Date('2026-10-10T10:00:00.000Z') },
-    { id: 2n, entityType: 'wish', familyId: 10n, tripId: null, changedAt: new Date('2026-10-10T10:00:00.000Z') },
-    { id: 3n, entityType: 'trip', familyId: null, tripId: 30n, changedAt: new Date('2026-10-10T11:00:00.000Z') },
-    { id: 4n, entityType: 'item', familyId: 20n, tripId: null, changedAt: new Date('2026-10-10T11:00:00.000Z') },
+    {
+      id: 1n,
+      entityType: 'wish',
+      familyId: 10n,
+      tripId: null,
+      changedAt: new Date('2026-10-10T10:00:00.000Z'),
+    },
+    {
+      id: 2n,
+      entityType: 'wish',
+      familyId: 10n,
+      tripId: null,
+      changedAt: new Date('2026-10-10T10:00:00.000Z'),
+    },
+    {
+      id: 3n,
+      entityType: 'trip',
+      familyId: null,
+      tripId: 30n,
+      changedAt: new Date('2026-10-10T11:00:00.000Z'),
+    },
+    {
+      id: 4n,
+      entityType: 'item',
+      familyId: 20n,
+      tripId: null,
+      changedAt: new Date('2026-10-10T11:00:00.000Z'),
+    },
   ],
   item: [
     { id: 1n, ownerId: 100n, familyId: 10n, name: '雨伞', qty: 1, deletedAt: null },
@@ -353,8 +394,12 @@ describe('驱动语义一致性 · 逻辑组合（复合游标）', () => {
 
 describe('驱动语义一致性 · 排序与分页', () => {
   it('🔥 orderBy 多字段升序一致（游标分页依赖）', async () => {
-    const mem = await makeMemory().findMany('changeLog', { orderBy: [{ changedAt: 'asc' }, { id: 'asc' }] });
-    const pri = await makePrisma().findMany('changeLog', { orderBy: [{ changedAt: 'asc' }, { id: 'asc' }] });
+    const mem = await makeMemory().findMany('changeLog', {
+      orderBy: [{ changedAt: 'asc' }, { id: 'asc' }],
+    });
+    const pri = await makePrisma().findMany('changeLog', {
+      orderBy: [{ changedAt: 'asc' }, { id: 'asc' }],
+    });
     // 排序结果必须逐行相同（不能只是集合相同）
     expect(pri.map((r) => r['id'])).toEqual(mem.map((r) => r['id']));
     expect(mem.map((r) => r['id'])).toEqual([1n, 2n, 3n, 4n]);
@@ -390,8 +435,16 @@ describe('驱动语义一致性 · 排序与分页', () => {
 
 describe('驱动语义一致性 · findUnique / update（CAS）', () => {
   it('findUnique 同条件取同一行', async () => {
-    const mem = await makeMemory().findUnique('wish', { familyId: 10n, status: 'DONE', deletedAt: null });
-    const pri = await makePrisma().findUnique('wish', { familyId: 10n, status: 'DONE', deletedAt: null });
+    const mem = await makeMemory().findUnique('wish', {
+      familyId: 10n,
+      status: 'DONE',
+      deletedAt: null,
+    });
+    const pri = await makePrisma().findUnique('wish', {
+      familyId: 10n,
+      status: 'DONE',
+      deletedAt: null,
+    });
     expect(pri).toEqual(mem);
   });
 
@@ -404,8 +457,16 @@ describe('驱动语义一致性 · findUnique / update（CAS）', () => {
     const mem = makeMemory();
     const pri = makePrisma();
 
-    const memAffected = await mem.update('wish', { id: 1n, status: 'OPEN', deletedAt: null }, { status: 'DONE' });
-    const priAffected = await pri.update('wish', { id: 1n, status: 'OPEN', deletedAt: null }, { status: 'DONE' });
+    const memAffected = await mem.update(
+      'wish',
+      { id: 1n, status: 'OPEN', deletedAt: null },
+      { status: 'DONE' },
+    );
+    const priAffected = await pri.update(
+      'wish',
+      { id: 1n, status: 'OPEN', deletedAt: null },
+      { status: 'DONE' },
+    );
 
     expect(memAffected).toBe(1);
     expect(priAffected).toBe(1);
@@ -458,5 +519,42 @@ describe('驱动语义一致性 · count', () => {
 
   it('count 无参数一致', async () => {
     expect(await makePrisma().count('wish')).toBe(await makeMemory().count('wish'));
+  });
+});
+
+describe('驱动语义一致性 · deleteMany', () => {
+  it('按条件物理删除：两边返回相同受影响行数，且剩余行一致', async () => {
+    const mem = makeMemory();
+    const pri = makePrisma();
+
+    const memDeleted = await mem.deleteMany('wish', { familyId: 10n });
+    const priDeleted = await pri.deleteMany('wish', { familyId: 10n });
+
+    expect(memDeleted).toBe(2);
+    expect(priDeleted).toBe(2);
+    expect(byId(await pri.findMany('wish'))).toEqual(byId(await mem.findMany('wish')));
+    expect((await mem.findMany('wish')).length).toBe(2);
+  });
+
+  it('数组 IN 条件删除一致', async () => {
+    const mem = makeMemory();
+    const pri = makePrisma();
+
+    const memDeleted = await mem.deleteMany('item', { id: [1n, 3n] });
+    const priDeleted = await pri.deleteMany('item', { id: [1n, 3n] });
+
+    expect(memDeleted).toBe(2);
+    expect(priDeleted).toBe(2);
+    expect(byId(await pri.findMany('item'))).toEqual(byId(await mem.findMany('item')));
+    expect((await mem.findMany('item')).map((r) => r['id'])).toEqual([2n]);
+  });
+
+  it('无匹配行时两边均返回 0 且不改动数据', async () => {
+    const mem = makeMemory();
+    const pri = makePrisma();
+
+    expect(await mem.deleteMany('wish', { familyId: 999n })).toBe(0);
+    expect(await pri.deleteMany('wish', { familyId: 999n })).toBe(0);
+    expect(await pri.count('wish')).toBe(await mem.count('wish'));
   });
 });

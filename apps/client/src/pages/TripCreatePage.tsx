@@ -143,6 +143,8 @@ export function TripCreatePage() {
               familyId: targetFamilyId,
               name: seed.title,
               scope: seed.scope,
+              kind: seed.kind,
+              ...(seed.category ? { category: seed.category } : {}),
             }),
           ),
         );

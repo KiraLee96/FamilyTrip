@@ -55,10 +55,18 @@ export function isWhereOperators(value: unknown): value is WhereOperators {
   return Object.keys(value).some((k) => k in OPERATOR_KEYS);
 }
 
-const OPERATOR_KEYS: Record<string, true> = { gt: true, gte: true, lt: true, lte: true, in: true, not: true };
+const OPERATOR_KEYS: Record<string, true> = {
+  gt: true,
+  gte: true,
+  lt: true,
+  lte: true,
+  in: true,
+  not: true,
+};
 
 /** 单个字段的条件：标量（等值）、操作符对象、或 IN 数组 */
-export type WhereValue = string | number | bigint | boolean | Date | null | undefined | WhereOperators | unknown[];
+export type WhereValue =
+  string | number | bigint | boolean | Date | null | undefined | WhereOperators | unknown[];
 
 /**
  * where 条件。
@@ -101,6 +109,8 @@ export interface TableDriver {
   insert(model: string, data: Row): Promise<void>;
   /** 返回受影响行数（CAS 判定依赖） */
   update(model: string, where: Where, data: Row): Promise<number>;
+  /** 按条件物理删除行，返回受影响行数 */
+  deleteMany(model: string, where: Where): Promise<number>;
   findUnique(model: string, where: Where): Promise<Row | null>;
   findMany(model: string, options?: FindManyOptions): Promise<Row[]>;
   count(model: string, where?: Where): Promise<number>;
@@ -272,15 +282,22 @@ export class MemoryTableDriver implements TableDriver, DriverTxRunner {
   private snapshot(): Map<string, Row[]> {
     const snap = new Map<string, Row[]>();
     for (const [name, t] of this.tables) {
-      snap.set(name, [...t.rows.values()].map((r) => ({ ...r })));
+      snap.set(
+        name,
+        [...t.rows.values()].map((r) => ({ ...r })),
+      );
     }
     return snap;
   }
 
   private restore(snap: Map<string, Row[]>): void {
-    for (const [name, rows] of snap) {
-      const t = this.table(name);
-      t.rows = new Map(rows.map((r) => [keyOf(r), r]));
+    for (const [name, t] of this.tables) {
+      const rows = snap.get(name);
+      if (rows === undefined) {
+        t.rows.clear();
+      } else {
+        t.rows = new Map(rows.map((r) => [keyOf(r), r]));
+      }
     }
   }
 
@@ -336,6 +353,17 @@ export class MemoryTableDriver implements TableDriver, DriverTxRunner {
     return Promise.resolve(affected);
   }
 
+  deleteMany(model: string, where: Where): Promise<number> {
+    const t = this.table(model);
+    let affected = 0;
+    for (const [k, row] of t.rows.entries()) {
+      if (!matches(row, where)) continue;
+      t.rows.delete(k);
+      affected += 1;
+    }
+    return Promise.resolve(affected);
+  }
+
   // ── 读 ──────────────────────────────────────────────────
   findUnique(model: string, where: Where): Promise<Row | null> {
     for (const row of this.table(model).rows.values()) {
@@ -384,5 +412,6 @@ export function asTxClient(driver: TableDriver): TxClient {
     dbNow: () => driver.dbNow(),
     insert: (model, data) => driver.insert(model, data),
     update: (model, where, data) => driver.update(model, where, data),
+    deleteMany: (model, where) => driver.deleteMany(model, where),
   };
 }

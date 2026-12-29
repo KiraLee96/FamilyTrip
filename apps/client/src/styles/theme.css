@@ -1255,8 +1255,9 @@ p {
 .day__head {
   position: sticky;
   top: 0;
+  z-index: 2;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 8px 2px 7px;
   background: var(--bg);
@@ -1269,8 +1270,27 @@ p {
 }
 
 .day__date {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-3);
+}
+
+.day__add {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+}
+
+.day__add:active {
+  opacity: 0.78;
+}
+
+.day__add-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
 }
 
 .tl {
@@ -5721,4 +5741,805 @@ p {
 .personal-item-form__photo-btn--danger {
   color: #e5484d;
   background: #fdf0f0;
+}
+
+/* ==========================================================================
+   安排添加 / 编辑底部弹层（ItineraryEditorSheet）
+   ========================================================================== */
+
+.itin-sheet {
+  padding: 14px 0 0;
+  max-height: 90vh;
+  max-width: min(100%, 430PX);
+  box-sizing: border-box;
+}
+
+.itin-sheet__head {
+  padding: 0 16px 10px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.itin-sheet__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itin-sheet__badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.itin-sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 68vh;
+  padding: 12px 16px 14px;
+  box-sizing: border-box;
+}
+
+.itin-batch {
+  margin-top: 0;
+  margin-bottom: 14px;
+}
+
+.itin-batch__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.itin-batch__tip {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.itin-sec {
+  margin-bottom: 14px;
+}
+
+.itin-sec__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.itin-sec__label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+
+.itin-sec__head .itin-sec__label {
+  margin-bottom: 0;
+}
+
+.itin-sec__val {
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.itin-sec__pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.itin-sec__warn {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+/* 标题输入盒 */
+.itin-title-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: var(--card-sunk);
+  border: 1.5px solid var(--line-strong);
+}
+
+.itin-title-box__input {
+  flex: 1 1 auto;
+  height: 42px;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.itin-title-box__clear {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--line);
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 轻量快捷胶囊（场景 / 时段 / 时长） */
+.itin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.itin-chip {
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 10px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.itin-chip--on {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 600;
+}
+
+.itin-chip--ghost {
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-3);
+}
+
+/* 横向日期胶囊条 */
+.itin-days-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.itin-days {
+  display: inline-flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.itin-day {
+  flex: 0 0 auto;
+  min-width: 66px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.itin-day--on {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.itin-day--more {
+  background: transparent;
+  border-style: dashed;
+}
+
+.itin-day__no {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.itin-day--on .itin-day__no {
+  color: var(--primary-ink);
+}
+
+.itin-day__md {
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.itin-day--on .itin-day__md {
+  color: var(--primary);
+}
+
+/* 开始 → 结束时间双卡 */
+.itin-time-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itin-time-box {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.itin-time-box--err {
+  border-color: var(--danger);
+  background: #fdf0f0;
+}
+
+.itin-time-box__cap {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.itin-time-box__val {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.itin-time-box__val--empty {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.itin-time-arrow {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+.itin-quick-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.itin-quick-label {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding-top: 5px;
+}
+
+.itin-quick-group .itin-chips {
+  margin-top: 0;
+  flex: 1 1 auto;
+}
+
+/* 地点输入 + 醒目地图选点 */
+.itin-loc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itin-loc-row__input {
+  flex: 1 1 auto;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+  padding: 0 11px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.itin-loc-row__btn {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary);
+  color: var(--primary-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.itin-loc-row__btn:active {
+  opacity: 0.8;
+}
+
+.itin-loc-row__btn-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary-ink);
+}
+
+/* 折叠更多内容区 */
+.itin-more {
+  margin-bottom: 6px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--card-sunk);
+  overflow: hidden;
+}
+
+.itin-more__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+}
+
+.itin-more__left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.itin-more__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.itin-more__sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.itin-more__arrow {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.itin-more__body {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* 吸底操作栏 */
+.itin-sheet__foot {
+  flex: 0 0 auto;
+  padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+
+.itin-sheet__err {
+  margin-bottom: 8px;
+}
+
+.itin-sheet__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.itin-sheet__stage {
+  flex: 0 0 auto;
+  padding: 0 14px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.itin-sheet__submit {
+  flex: 1 1 auto;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ============================================================================
+   旅行回忆制作台（行程回忆地图路线 + 照片回忆精选画册）
+   ========================================================================== */
+
+.mem-studio {
+  margin-bottom: 14px;
+}
+
+.mem-studio__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.mem-studio__title {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mem-studio__sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.mem-studio__modes {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.mem-studio__mode {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--card-sunk);
+  border: 1.5px solid var(--line);
+  color: var(--text-2);
+}
+
+.mem-studio__mode--on {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-ink);
+}
+
+.mem-studio__mode-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mem-studio__mode-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: inherit;
+}
+
+.mem-studio__mode-desc {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 1px;
+}
+
+.mem-studio__mode--on .mem-studio__mode-desc {
+  color: var(--primary);
+}
+
+.mem-studio__field {
+  margin-bottom: 12px;
+}
+
+.mem-studio__sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.mem-studio__label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+
+.mem-studio__sec-head .mem-studio__label {
+  margin-bottom: 0;
+}
+
+.mem-studio__hint {
+  font-size: 11.5px;
+  color: var(--primary);
+}
+
+/* 轻量 DOM/CSS 路线预览画板 */
+.mem-studio__map {
+  position: relative;
+  margin: 0 auto 12px;
+  border-radius: 12px;
+  background: #efe9d8;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.mem-studio__map-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(122, 114, 99, 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(122, 114, 99, 0.1) 1px, transparent 1px);
+  background-size: 36px 36px;
+  pointer-events: none;
+}
+
+.mem-studio__map-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+}
+
+.mem-studio__line {
+  position: absolute;
+  height: 3px;
+  background: rgba(30, 91, 69, 0.55);
+  border-radius: 999px;
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+
+.mem-studio__node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 2;
+}
+
+.mem-studio__node-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  margin-bottom: 2px;
+  background: var(--card-sunk);
+}
+
+.mem-studio__dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mem-studio__dot--edge {
+  background: #d48b35;
+}
+
+.mem-studio__dot-num {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1;
+}
+
+.mem-studio__node-name {
+  margin-top: 2px;
+  max-width: 66px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 行程节点照片选择列表 */
+.mem-studio__stops {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.mem-studio__stop-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--card-sunk);
+  border: 1px solid var(--line);
+}
+
+.mem-studio__stop-badge {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mem-studio__stop-num {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.mem-studio__stop-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mem-studio__stop-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-studio__stop-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-studio__stop-pic {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  border: 1.5px solid #fff;
+  background: var(--card);
+}
+
+.mem-studio__stop-pick {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.mem-studio__stop-pick-text {
+  font-size: 11.5px;
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.mem-studio__more-hint {
+  display: block;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* 照片回忆勾选网格 */
+.mem-studio__quick-ops {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mem-studio__quick-btn {
+  font-size: 12px;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.mem-studio__photo-empty {
+  padding: 22px 14px;
+  border-radius: 10px;
+  background: var(--card-sunk);
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.mem-studio__photo-grid,
+.mem-studio__picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.mem-studio__photo-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--card-sunk);
+  border: 2px solid transparent;
+}
+
+.mem-studio__photo-cell--on {
+  border-color: var(--primary);
+}
+
+.mem-studio__photo-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mem-studio__photo-ph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+}
+
+.mem-studio__check {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1.5px solid #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mem-studio__check--on {
+  background: var(--primary);
+}
+
+.mem-studio__check-txt {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1;
+}
+
+.mem-studio__picker-scroll {
+  max-height: 46vh;
+  margin-bottom: 10px;
+}
+
+.mem-studio__picker-empty {
+  padding: 26px 12px;
+  text-align: center;
+}
+
+.mem-studio__cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--primary);
+  color: #fff;
+  margin-top: 4px;
+}
+
+.mem-studio__cta-text {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: #fff;
 }
